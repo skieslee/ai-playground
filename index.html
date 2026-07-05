@@ -253,13 +253,15 @@
     width: min(460px, 92vw); max-height: 90vh;
   }
   #boardCard h2 { color: #1577c2; font-size: 1.7rem; }
-  #boardTabs { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; }
-  #boardTabs button {
+  #boardTabs, #boardPenaltyTabs { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; }
+  #boardPenaltyTabs { margin-bottom: -6px; }
+  #boardTabs button, #boardPenaltyTabs button {
     font-family: inherit; font-size: .95rem; font-weight: bold;
     color: #555; background: #eef2f5; border: 2px solid transparent;
     border-radius: 999px; padding: 6px 14px; cursor: pointer; transition: all .12s;
   }
   #boardTabs button.active { color: #fff; background: #1e90d6; }
+  #boardPenaltyTabs button.active { color: #fff; background: #fb8c00; }
   #boardList {
     width: 100%; overflow-y: auto; display: flex; flex-direction: column; gap: 6px;
     min-height: 120px;
@@ -359,6 +361,14 @@
     </div>
   </div>
 
+  <div class="optGroup">
+    <div class="label">答錯懲罰</div>
+    <div class="optRow" id="penaltyRow">
+      <label><input type="radio" name="penalty" value="on" checked>😈 有懲罰<br><small>答錯水會變多</small></label>
+      <label><input type="radio" name="penalty" value="off">😇 無懲罰<br><small>答錯不加水</small></label>
+    </div>
+  </div>
+
   <div class="warn" id="warnMsg"></div>
   <button id="startBtn">開始遊戲</button>
   <div class="best" id="bestLine"></div>
@@ -392,6 +402,7 @@
 <div id="boardScreen" class="screen">
   <div id="boardCard">
     <h2>🏆 排行榜</h2>
+    <div id="boardPenaltyTabs"></div>
     <div id="boardTabs"></div>
     <div id="boardList"></div>
     <button id="boardBackBtn">← 回主選單</button>
@@ -497,6 +508,7 @@ const ACCENT = ["#1e90d6", "#e53935"];  // 玩家 1 / 玩家 2 代表色
 let mode = "single";
 let players = [];   // { name, level, score, answer, input, lastQ }
 let ops = [], diff = null, friendsMode = "mixed";  // friendsMode: add / sub / mixed
+let penaltyOn = true;   // 本局是否啟用答錯懲罰（開始遊戲時從開關讀入）
 let startTime = 0, elapsed = 0;
 let running = false, rafId = 0, lastT = 0;
 
@@ -1093,7 +1105,7 @@ function submit(i) {
     sndCorrect();
     genQuestion(i);
   } else {
-    p.level = Math.min(100, p.level + WRONG_PENALTY);
+    if (penaltyOn) p.level = Math.min(100, p.level + WRONG_PENALTY);
     q.classList.add("wrong");
     sndWrong();
     p.input = "";
@@ -1127,15 +1139,26 @@ document.addEventListener("keydown", e => {
 });
 
 /* ====== 流程 ====== */
+// 目前開始畫面上「答錯懲罰」開關是否為開
+function selPenalty() {
+  return document.querySelector('#penaltyRow input:checked').value === "on";
+}
+// 紀錄/排行榜用的難度鍵：有懲罰沿用原本的難度名（既有雲端資料自動歸入「有懲罰」榜），
+// 無懲罰在後面加 "_np"（no penalty），兩個榜就完全分開
+function boardKey(d, pen) {
+  return pen ? d : d + "_np";
+}
+const penLabel = key => key.endsWith("_np") ? "😇 無懲罰" : "😈 有懲罰";
 function bestKey() {
   const d = document.querySelector('#diffRow input:checked').value;
-  return "waterballoon_best_" + d;
+  return "waterballoon_best_" + boardKey(d, selPenalty());
 }
 // 開始畫面切難度/改名字會快速連續呼叫 showBest，用 token 丟棄過期的非同步結果
 let bestReqId = 0;
 async function showBest() {
   const myReq = ++bestReqId;
   const d = document.querySelector('#diffRow input:checked').value;
+  const key = boardKey(d, selPenalty());   // 有/無懲罰各有自己的紀錄
   const name = $("name1").value.trim();
 
   // 先用本機快取即時顯示，避免等網路時空白
@@ -1144,23 +1167,23 @@ async function showBest() {
 
   // 雲端：顯示「這位玩家」在此難度的最佳
   if (cloudReady && name) {
-    const best = await cloudGetBest(name, d);
+    const best = await cloudGetBest(name, key);
     if (myReq !== bestReqId) return;            // 已被更新的呼叫取代 → 放棄
     if (best != null) {
       $("bestLine").textContent = best > 0
         ? `🏆 ${esc(name)} 此難度最佳：${best} 題` : "";
     }
   }
-  renderLeaderboard(d, myReq);
+  renderLeaderboard(key, myReq);
 }
-// 排行榜前 5 名
-async function renderLeaderboard(d, myReq) {
+// 排行榜前 5 名（key = 難度 + 有/無懲罰）
+async function renderLeaderboard(key, myReq) {
   if (myReq === undefined) myReq = bestReqId;
   if (!cloudReady) { $("boardLine").innerHTML = ""; return; }
-  const rows = await cloudLeaderboard(d, 5);
+  const rows = await cloudLeaderboard(key, 5);
   if (myReq !== bestReqId) return;
   $("boardLine").innerHTML = rows.length
-    ? "🏅 排行榜<br>" + rows.map((r, i) =>
+    ? `🏅 排行榜（${penLabel(key)}）<br>` + rows.map((r, i) =>
         `${i + 1}. ${esc(r.name)} — <b>${r.best}</b> 題`).join("<br>")
     : "";
 }
@@ -1171,6 +1194,15 @@ function onDiffChange() {
   $("friendsGroup").classList.toggle("hidden", !special);
   $("diffHint").textContent = special ? "🤝 練習湊成 10 的好朋友，幫小朋友熟悉湊十的數對" : "";
 }
+// 答錯懲罰開關：還原上次設定、變更時記住並刷新紀錄/排行榜
+if (localStorage.getItem("wb_penalty") === "0") {
+  document.querySelector('#penaltyRow input[value="off"]').checked = true;
+}
+$("penaltyRow").addEventListener("change", () => {
+  localStorage.setItem("wb_penalty", selPenalty() ? "1" : "0");
+  showBest();
+});
+
 $("diffRow").addEventListener("change", onDiffChange);
 onDiffChange();
 
@@ -1251,6 +1283,7 @@ showBest();   // 名字填好後再查一次個人最佳
 function startGame() {
   mode = document.querySelector('#modeRow input:checked').value;
   diff = DIFF[document.querySelector('#diffRow input:checked').value];
+  penaltyOn = selPenalty();
   // 「好朋友」難度固定練習湊十，不看運算選擇；其他難度至少要選一種運算
   if (diff.special === "friends") {
     ops = [];
@@ -1314,6 +1347,7 @@ async function showFinal(popped) {
   if (mode === "single") {
     const p = players[0];
     const d = document.querySelector('#diffRow input:checked').value;
+    const cloudKey = boardKey(d, penaltyOn);   // 有/無懲罰分開計榜
     $("overTitle").textContent = "💥 水球破掉啦！";
     $("overBody").innerHTML =
       `${esc(p.name)} 答對：<b>${p.score}</b> 題<br>撐了：<b>${fmt(elapsed)}</b>`;
@@ -1326,9 +1360,9 @@ async function showFinal(popped) {
     if (cloudReady && p.named) {
       // 雲端：用「這位玩家」的舊紀錄判斷是否破紀錄，再上傳
       $("newBestTxt").textContent = "☁️ 上傳成績中…";
-      const prev = await cloudGetBest(p.name, d);
+      const prev = await cloudGetBest(p.name, cloudKey);
       const prevBest = prev == null ? localBest : prev;   // 讀失敗就退回本機
-      await cloudSubmit(p.name, d, p.score);
+      await cloudSubmit(p.name, cloudKey, p.score);
       $("newBestTxt").textContent = p.score > prevBest
         ? "🎉 新紀錄！"
         : (prevBest ? `${esc(p.name)} 最佳紀錄：${prevBest} 題` : "");
@@ -1369,6 +1403,15 @@ function goToMenu() {
 /* ====== 完整排行榜畫面 ====== */
 const DIFF_LABELS = { easy: "🐣 簡單", medium: "🐥 中等", hard: "🦅 困難", friends: "🤝 湊十" };
 let boardDiff = "easy";
+let boardPen = true;   // 排行榜畫面目前顯示「有懲罰」還是「無懲罰」的榜
+
+// 建立有/無懲罰分頁（只建一次）
+$("boardPenaltyTabs").innerHTML =
+  `<button data-pen="on">😈 有懲罰</button><button data-pen="off">😇 無懲罰</button>`;
+$("boardPenaltyTabs").addEventListener("click", e => {
+  const btn = e.target.closest("button");
+  if (btn) { boardPen = btn.dataset.pen === "on"; renderBoardScreen(boardDiff); }
+});
 
 // 建立難度分頁（只建一次）
 $("boardTabs").innerHTML = Object.entries(DIFF_LABELS)
@@ -1380,8 +1423,11 @@ $("boardTabs").addEventListener("click", e => {
 
 async function renderBoardScreen(d) {
   boardDiff = d;
+  const pen = boardPen;
   $("boardTabs").querySelectorAll("button").forEach(b =>
     b.classList.toggle("active", b.dataset.diff === d));   // 標示作用中分頁
+  $("boardPenaltyTabs").querySelectorAll("button").forEach(b =>
+    b.classList.toggle("active", (b.dataset.pen === "on") === pen));
 
   if (!cloudReady) {
     $("boardList").innerHTML =
@@ -1389,8 +1435,8 @@ async function renderBoardScreen(d) {
     return;
   }
   $("boardList").innerHTML = `<div class="boardMsg">載入中…</div>`;
-  const rows = await cloudLeaderboard(d, 10);
-  if (boardDiff !== d) return;            // 載入期間又切到別的難度 → 放棄這次結果
+  const rows = await cloudLeaderboard(boardKey(d, pen), 10);
+  if (boardDiff !== d || boardPen !== pen) return;  // 載入期間又切到別的分頁 → 放棄這次結果
 
   if (!rows.length) {
     $("boardList").innerHTML =
@@ -1408,6 +1454,7 @@ async function renderBoardScreen(d) {
 
 function openBoard() {
   const d = document.querySelector('#diffRow input:checked').value;  // 預設帶入目前選的難度
+  boardPen = selPenalty();                                           // 與開始畫面的懲罰開關同步
   $("startScreen").classList.remove("active");
   $("boardScreen").classList.add("active");
   renderBoardScreen(d);

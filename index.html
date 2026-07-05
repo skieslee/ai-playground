@@ -212,6 +212,29 @@
   .mode-duo .pad button { font-size: 1.35rem; padding: clamp(5px, 1.2vh, 12px) 0; }
   .mode-duo .pad .ok { font-size: 1.15rem; }
 
+  /* --- 觀察分數（選擇題）版面 --- */
+  .question.fracQ { letter-spacing: 0; }
+  .fracPrompt { font-size: 1rem; color: #567; }
+  .shapeBox { display: flex; justify-content: center; align-items: center; padding: 6px 0 2px; }
+  .shapeBox svg { width: auto; height: auto; max-width: 100%; max-height: min(24vh, 195px); }
+  .fracPad { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .fracPad button {
+    position: relative; font-family: inherit; font-weight: bold;
+    border: none; border-radius: 14px; cursor: pointer;
+    background: #fff; color: #234; padding: 9px 0;
+    display: flex; justify-content: center;
+    box-shadow: 0 4px 0 #b9d4e6; transition: transform .08s, box-shadow .08s;
+  }
+  .fracPad button:active { transform: translateY(3px); box-shadow: 0 1px 0 #b9d4e6; }
+  .fracPad button.bad { background: #ffd6d6; color: #c62828; }
+  .fracPad .kn { position: absolute; top: 4px; left: 9px; font-size: .68rem; color: #9ab5c6; font-weight: normal; }
+  .fracPad .fr { display: inline-flex; flex-direction: column; align-items: center; line-height: 1.15; font-size: 1.3rem; }
+  .fracPad .fr b + b { border-top: 3px solid currentColor; padding: 0 10px; }
+  .mode-single .question.fracQ { font-size: 1rem; padding: 12px 10px; }
+  .mode-duo .question.fracQ { font-size: .95rem; padding: 8px 6px; }
+  .mode-duo .shapeBox svg { max-height: min(19vh, 150px); }
+  .mode-duo .fracPad .fr { font-size: 1.1rem; }
+
   /* ---------- 結束畫面 ---------- */
   #overScreen {
     position: fixed; inset: 0; z-index: 50;
@@ -294,6 +317,7 @@
     .mode-single .stageWrap svg { height: 100%; max-height: 40vh; width: auto; max-width: 90vw; }
     .mode-single .ctrl { width: min(430px, 96vw); }
     .mode-single .question { padding: 12px 10px; }
+    .mode-single .shapeBox svg { max-height: 19vh; }
   }
 </style>
 </head>
@@ -331,6 +355,16 @@
     </div>
   </div>
 
+  <div class="optGroup">
+    <div class="label">題型</div>
+    <div class="optRow" id="gameTypeRow">
+      <label><input type="radio" name="gtype" value="arith" checked>🧮 四則運算</label>
+      <label><input type="radio" name="gtype" value="friends">🤝 湊十好朋友</label>
+      <label><input type="radio" name="gtype" value="fractions">🔍 觀察分數</label>
+    </div>
+    <div class="diffHint" id="diffHint"></div>
+  </div>
+
   <div class="optGroup" id="opsGroup">
     <div class="label">選擇運算（可複選）</div>
     <div class="optRow" id="opsRow">
@@ -341,15 +375,13 @@
     </div>
   </div>
 
-  <div class="optGroup">
+  <div class="optGroup" id="arithDiffGroup">
     <div class="label">難度</div>
     <div class="optRow" id="diffRow">
       <label><input type="radio" name="diff" value="easy" checked>🐣 簡單</label>
       <label><input type="radio" name="diff" value="medium">🐥 中等</label>
       <label><input type="radio" name="diff" value="hard">🦅 困難</label>
-      <label><input type="radio" name="diff" value="friends">🤝 湊十好朋友</label>
     </div>
-    <div class="diffHint" id="diffHint"></div>
   </div>
 
   <div class="optGroup hidden" id="friendsGroup">
@@ -358,6 +390,14 @@
       <label><input type="radio" name="friendsMode" value="add">＋ 加法<br><small>A＋?=10</small></label>
       <label><input type="radio" name="friendsMode" value="sub">－ 減法<br><small>10−A=?</small></label>
       <label><input type="radio" name="friendsMode" value="mixed" checked>🔀 混合</label>
+    </div>
+  </div>
+
+  <div class="optGroup hidden" id="fracGroup">
+    <div class="label">分數難度</div>
+    <div class="optRow" id="fracRow">
+      <label><input type="radio" name="fracDiff" value="easy" checked>🐣 簡單<br><small>不用約分</small></label>
+      <label><input type="radio" name="fracDiff" value="hard">🦉 困難<br><small>答案要約分</small></label>
     </div>
   </div>
 
@@ -498,6 +538,9 @@ const DIFF = {
   hard:   { range: 100, mulMax: 12, fill0: 3.0, fillRamp: 0.060, drain: 18 },
   // 特殊難度：練習「湊十的好朋友」，只出 A＋?=10 與 10−A=? 兩種題型
   friends:{ special: "friends",     fill0: 1.5, fillRamp: 0.025, drain: 24 },
+  // 觀察分數：看圖形塗色比例選分數（四選一）。easy 不約分、hard 答案要先約分
+  fractions_easy: { special: "fractions", simplify: false, fill0: 1.6, fillRamp: 0.030, drain: 22 },
+  fractions_hard: { special: "fractions", simplify: true,  fill0: 1.8, fillRamp: 0.035, drain: 22 },
 };
 const WRONG_PENALTY = 6;   // 答錯時水增加多少 (%)
 const START_LEVEL   = 25;  // 開局水量 (%)
@@ -506,8 +549,9 @@ const ACCENT = ["#1e90d6", "#e53935"];  // 玩家 1 / 玩家 2 代表色
 
 /* ====== 狀態 ====== */
 let mode = "single";
-let players = [];   // { name, level, score, answer, input, lastQ }
+let players = [];   // { name, level, score, answer, input, lastQ }（分數模式另有 fracAnswer, fracOpts）
 let ops = [], diff = null, friendsMode = "mixed";  // friendsMode: add / sub / mixed
+let curDiffKey = "easy";   // 本局的難度鍵（easy/medium/hard/friends/fractions_easy/fractions_hard）
 let penaltyOn = true;   // 本局是否啟用答錯懲罰（開始遊戲時從開關讀入）
 let startTime = 0, elapsed = 0;
 let running = false, rafId = 0, lastT = 0;
@@ -905,16 +949,28 @@ const KEY_HINTS = [
   "⌨ 左邊玩家：上排數字 1-0 ⋅ <b>Q</b> 刪除 ⋅ <b>空白鍵</b> 確定",
   "⌨ 右邊玩家：右側九宮格 ⋅ <b>.</b> 刪除 ⋅ <b>Enter</b> 確定",
 ];
+const FRAC_KEY_HINTS = [
+  "⌨ 左邊玩家：上排數字 <b>1-4</b> 選答案",
+  "⌨ 右邊玩家：九宮格 <b>1-4</b> 選答案",
+];
 function unitHTML(i, name) {
-  return `
-  <div class="unit" data-p="${i}">
-    <div class="stageWrap">${stageSVG(i, name)}</div>
-    <div class="ctrl">
+  // 觀察分數：題目區換成「圖形 + 四個分數選項」；其他題型維持算式 + 數字鍵盤
+  const ctrl = diff.special === "fractions" ? `
+      <div class="uhud"><div class="box">✅ 答對：<span id="scoreTxt_${i}">0</span></div></div>
+      <div class="question fracQ" id="question_${i}">
+        <div class="fracPrompt">${diff.simplify ? "塗色部分是多少？（記得約分）" : "塗色部分佔全部的幾分之幾？"}</div>
+        <div class="shapeBox" id="shape_${i}"></div>
+      </div>
+      <div class="fracPad" data-player="${i}" id="fracPad_${i}"></div>
+      <div class="keyHint">${FRAC_KEY_HINTS[i]}</div>` : `
       <div class="uhud"><div class="box">✅ 答對：<span id="scoreTxt_${i}">0</span></div></div>
       <div class="question" id="question_${i}"><span id="qPre_${i}"></span> <span class="ans" id="ansTxt_${i}">&nbsp;</span> <span id="qPost_${i}"></span></div>
       <div class="pad" data-player="${i}">${PAD_BTNS}</div>
-      <div class="keyHint">${KEY_HINTS[i]}</div>
-    </div>
+      <div class="keyHint">${KEY_HINTS[i]}</div>`;
+  return `
+  <div class="unit" data-p="${i}">
+    <div class="stageWrap">${stageSVG(i, name)}</div>
+    <div class="ctrl">${ctrl}</div>
   </div>`;
 }
 
@@ -952,6 +1008,7 @@ function makeQuestion(d) {
   return { pre, post, answer };
 }
 function genQuestion(i) {
+  if (diff.special === "fractions") { genFracQuestion(i); return; }
   const p = players[i];
   let q, tries = 0;
   // 重抽直到和上一題不同（題庫很小時最多試 20 次，避免極端情況卡住）
@@ -965,6 +1022,184 @@ function genQuestion(i) {
 }
 function renderInput(i) {
   $("ansTxt_" + i).innerHTML = players[i].input === "" ? "&nbsp;" : players[i].input;
+}
+
+/* ====== 觀察分數：圖形與選項產生 ====== */
+const FRAC_COLORS = ["#1D9E75", "#D85A30", "#7F77DD", "#378ADD", "#EF9F27", "#D4537E"];
+const FRAC_STROKE = 'stroke="#8a8a80" stroke-width="3" stroke-linejoin="round"';
+const FRAC_EMPTY = "#fff";
+const gcdInt = (a, b) => b ? gcdInt(b, a % b) : a;
+const riRange = (a, b) => a + Math.floor(Math.random() * (b - a + 1));
+const pickOne = arr => arr[Math.floor(Math.random() * arr.length)];
+function shuffleA(a) {
+  for (let i = a.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [a[i], a[j]] = [a[j], a[i]];
+  }
+  return a;
+}
+// 隨機挑 k 塊塗色；困難模式優先挑「可約分」的組合（碰到質數份就照原樣）
+function pickFracK(n, simplify) {
+  if (!simplify) return riRange(1, n - 1);
+  for (let t = 0; t < 30; t++) {
+    const k = riRange(1, n - 1);
+    if (gcdInt(k, n) > 1) return k;
+  }
+  return riRange(1, n - 1);
+}
+// 要塗色的格子集合（打散塗色，比連續塗更需要仔細數）
+function fracFillSet(n, k) {
+  const idx = shuffleA([...Array(n).keys()]);
+  return new Set(idx.slice(0, k));
+}
+function polySVG(parts, n, k, col, w, h, label) {
+  const f = fracFillSet(n, k);
+  const body = parts.map((p, i) =>
+    `<polygon points="${p.map(pt => pt[0].toFixed(1) + "," + pt[1].toFixed(1)).join(" ")}" fill="${f.has(i) ? col : FRAC_EMPTY}" ${FRAC_STROKE}/>`).join("");
+  return `<svg width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" role="img" aria-label="${label}分成${n}份，塗色${k}份">${body}</svg>`;
+}
+// 正 m 邊形從中心切成 m 個等面積三角形
+function sectorParts(m, cx, cy, r) {
+  const pts = [];
+  for (let i = 0; i < m; i++) {
+    const a = -Math.PI / 2 + i * 2 * Math.PI / m;
+    pts.push([cx + r * Math.cos(a), cy + r * Math.sin(a)]);
+  }
+  return pts.map((p, i) => [[cx, cy], p, pts[(i + 1) % m]]);
+}
+// 每種圖形回傳 { n:總份數, k:塗色份數, svg }；hard 模式切得更碎
+const FRAC_GEN = {
+  pie(hard, col) {
+    const n = hard ? riRange(4, 10) : riRange(2, 8), k = pickFracK(n, hard);
+    const f = fracFillSet(n, k);
+    let s = "";
+    for (let i = 0; i < n; i++) {
+      const a0 = -Math.PI / 2 + i * 2 * Math.PI / n, a1 = -Math.PI / 2 + (i + 1) * 2 * Math.PI / n;
+      s += `<path d="M95 95 L${(95 + 88 * Math.cos(a0)).toFixed(1)} ${(95 + 88 * Math.sin(a0)).toFixed(1)} A88 88 0 0 1 ${(95 + 88 * Math.cos(a1)).toFixed(1)} ${(95 + 88 * Math.sin(a1)).toFixed(1)} Z" fill="${f.has(i) ? col : FRAC_EMPTY}" ${FRAC_STROKE}/>`;
+    }
+    return { n, k, svg: `<svg width="190" height="190" viewBox="0 0 190 190" role="img" aria-label="圓形分成${n}份，塗色${k}份">${s}</svg>` };
+  },
+  bar(hard, col) {
+    const n = hard ? riRange(4, 12) : riRange(2, 10), k = pickFracK(n, hard);
+    const f = fracFillSet(n, k), seg = 300 / n;
+    let s = "";
+    for (let i = 0; i < n; i++)
+      s += `<rect x="${(4 + i * seg).toFixed(1)}" y="4" width="${seg.toFixed(1)}" height="64" fill="${f.has(i) ? col : FRAC_EMPTY}" ${FRAC_STROKE}/>`;
+    return { n, k, svg: `<svg width="308" height="72" viewBox="0 0 308 72" role="img" aria-label="長條分成${n}份，塗色${k}份">${s}</svg>` };
+  },
+  grid(hard, col) {
+    const [rows, cols] = pickOne(hard ? [[3, 3], [2, 4], [3, 4], [4, 4], [3, 5], [4, 5]] : [[2, 2], [2, 3], [3, 3], [2, 4], [3, 4]]);
+    const n = rows * cols, k = pickFracK(n, hard);
+    const cell = Math.min(46, 168 / rows, 300 / cols), f = fracFillSet(n, k);
+    let s = "";
+    for (let i = 0; i < n; i++) {
+      const r = Math.floor(i / cols), c = i % cols;
+      s += `<rect x="${4 + c * cell}" y="${4 + r * cell}" width="${cell}" height="${cell}" fill="${f.has(i) ? col : FRAC_EMPTY}" ${FRAC_STROKE}/>`;
+    }
+    return { n, k, svg: `<svg width="${cols * cell + 8}" height="${rows * cell + 8}" viewBox="0 0 ${cols * cell + 8} ${rows * cell + 8}" role="img" aria-label="方格分成${n}格，塗色${k}格">${s}</svg>` };
+  },
+  tri(hard, col) {
+    // 大三角形切成 r 排小三角形，共 r² 份
+    const r = pickOne(hard ? [3, 4] : [2, 3]);
+    const L = 186, hs = L / r * Math.sqrt(3) / 2, s2 = L / r, cx = L / 2 + 4;
+    const parts = [];
+    for (let i = 0; i < r; i++) {
+      const y0 = 4 + i * hs, y1 = 4 + (i + 1) * hs, left = cx - (i + 1) * s2 / 2;
+      for (let j = 0; j <= i; j++) parts.push([[left + j * s2 + s2 / 2, y0], [left + j * s2, y1], [left + (j + 1) * s2, y1]]);
+      for (let j = 0; j < i; j++) parts.push([[left + j * s2 + s2 / 2, y0], [left + (j + 1) * s2 + s2 / 2, y0], [left + (j + 1) * s2, y1]]);
+    }
+    const n = r * r, k = pickFracK(n, hard);
+    return { n, k, svg: polySVG(parts, n, k, col, L + 8, Math.ceil(r * hs + 8), "三角形") };
+  },
+  poly5(h, c) { const k = pickFracK(5, h); return { n: 5, k, svg: polySVG(sectorParts(5, 95, 100, 90), 5, k, c, 190, 195, "五邊形") }; },
+  poly6(h, c) { const k = pickFracK(6, h); return { n: 6, k, svg: polySVG(sectorParts(6, 95, 95, 90), 6, k, c, 190, 190, "六邊形") }; },
+  poly7(h, c) { const k = pickFracK(7, h); return { n: 7, k, svg: polySVG(sectorParts(7, 95, 98, 90), 7, k, c, 190, 192, "七邊形") }; },
+  poly8(h, c) { const k = pickFracK(8, h); return { n: 8, k, svg: polySVG(sectorParts(8, 95, 95, 90), 8, k, c, 190, 190, "八邊形") }; },
+  rhombus(h, c) {
+    const k = pickFracK(4, h);
+    const C = [95, 95], T = [95, 8], R = [185, 95], B = [95, 182], L = [5, 95];
+    return { n: 4, k, svg: polySVG([[C, T, R], [C, R, B], [C, B, L], [C, L, T]], 4, k, c, 190, 190, "菱形") };
+  },
+  para(h, c) {
+    const n = h ? riRange(4, 8) : riRange(3, 6), k = pickFracK(n, h);
+    const W = 240, S = 56, H = 110, parts = [];
+    for (let i = 0; i < n; i++) {
+      parts.push([[4 + S + i * W / n, 4], [4 + S + (i + 1) * W / n, 4], [4 + (i + 1) * W / n, H + 4], [4 + i * W / n, H + 4]]);
+    }
+    return { n, k, svg: polySVG(parts, n, k, c, W + S + 8, H + 8, "平行四邊形") };
+  },
+  star(h, c) {
+    // 簡單：5 個風箏形；困難（或隨機四成機率）：10 個小三角形，更難數
+    const deep = h || Math.random() < 0.4;
+    const cx = 95, cy = 102, R = 92, r = R * 0.42, outer = [], inner = [];
+    for (let i = 0; i < 5; i++) {
+      const ao = -Math.PI / 2 + i * 2 * Math.PI / 5, ai = ao + Math.PI / 5;
+      outer.push([cx + R * Math.cos(ao), cy + R * Math.sin(ao)]);
+      inner.push([cx + r * Math.cos(ai), cy + r * Math.sin(ai)]);
+    }
+    const C = [cx, cy], parts = [];
+    if (deep) for (let i = 0; i < 5; i++) { parts.push([C, outer[i], inner[i]]); parts.push([C, inner[i], outer[(i + 1) % 5]]); }
+    else for (let i = 0; i < 5; i++) parts.push([C, inner[(i + 4) % 5], outer[i], inner[i]]);
+    const n = parts.length, k = pickFracK(n, h);
+    return { n, k, svg: polySVG(parts, n, k, c, 190, 200, "星形") };
+  },
+};
+const FRAC_TYPES = Object.keys(FRAC_GEN);
+// 兩個分數（[分子, 分母]）數值是否相等（交叉相乘，避免浮點誤差）
+const sameFrac = (a, b) => a[0] * b[1] === b[0] * a[1];
+// 產生 4 個選項：正確答案 + 3 個「數值皆不同」的誘答（不會出現 2/4 和 1/2 同場的爭議）。
+// 誘答：補數、上下顛倒、分子/分母 ±1；困難模式再混入「數對了但沒約分成功」的陷阱（如 4/8 → 4/7、5/8）
+function makeFracOpts(k, n, simplify) {
+  const g = simplify ? gcdInt(k, n) : 1;
+  const a = k / g, b = n / g;
+  let cand = [[n - k, n], [b, a], [a + 1, b], [a - 1, b], [a, b + 1], [a, b - 1], [b - a, b]];
+  if (simplify && g > 1) cand = cand.concat([[k + 1, n], [k - 1, n], [k, n - 1], [k, n + 1]]);
+  shuffleA(cand);
+  const out = [[a, b]];
+  for (const c of cand) {
+    if (out.length >= 4) break;
+    if (c[0] < 1 || c[1] < 1) continue;
+    if (out.some(o => sameFrac(o, c) || (o[0] === c[0] && o[1] === c[1]))) continue;
+    out.push(c);
+  }
+  return shuffleA(out);
+}
+function genFracQuestion(i) {
+  const p = players[i];
+  let q, tries = 0;
+  do {
+    const t = pickOne(FRAC_TYPES);
+    q = FRAC_GEN[t](diff.simplify, pickOne(FRAC_COLORS));
+    q.sig = t + "|" + q.n + "|" + q.k;
+  } while (q.sig === p.lastQ && ++tries < 20);
+  p.lastQ = q.sig;
+  p.fracAnswer = [q.k, q.n];
+  p.fracOpts = makeFracOpts(q.k, q.n, diff.simplify);
+  $("shape_" + i).innerHTML = q.svg;
+  $("fracPad_" + i).innerHTML = p.fracOpts.map((o, idx) =>
+    `<button data-k="${idx}"><small class="kn">${idx + 1}</small><span class="fr"><b>${o[0]}</b><b>${o[1]}</b></span></button>`).join("");
+}
+function chooseFrac(i, idx) {
+  if (!running) return;
+  const p = players[i];
+  const o = p.fracOpts && p.fracOpts[idx];
+  if (!o) return;
+  const q = $("question_" + i);
+  q.classList.remove("correct", "wrong");
+  void q.offsetWidth; // 重新觸發動畫
+  if (sameFrac(o, p.fracAnswer)) {
+    p.score++;
+    $("scoreTxt_" + i).textContent = p.score;
+    p.level = Math.max(3, p.level - diff.drain);
+    q.classList.add("correct");
+    sndCorrect();
+    genFracQuestion(i);
+  } else {
+    if (penaltyOn) p.level = Math.min(100, p.level + WRONG_PENALTY);
+    q.classList.add("wrong");
+    sndWrong();
+    $("fracPad_" + i).children[idx].classList.add("bad");  // 選錯的變紅，同一題繼續選
+  }
 }
 
 /* ====== 水球繪製 ====== */
@@ -1123,6 +1358,16 @@ function pressKey(i, k) {
 /* 鍵盤：單人＝任何數字鍵；雙人＝左玩家上排數字/Q/空白鍵，右玩家九宮格/./Enter */
 document.addEventListener("keydown", e => {
   if (!running) return;
+  // 觀察分數（選擇題）：單人按 1-4；雙人左玩家上排 1-4、右玩家九宮格 1-4
+  if (diff.special === "fractions") {
+    if (mode === "single") {
+      if (e.key >= "1" && e.key <= "4") chooseFrac(0, +e.key - 1);
+      return;
+    }
+    if (/^Digit[1-4]$/.test(e.code)) chooseFrac(0, +e.code.slice(5) - 1);
+    else if (/^Numpad[1-4]$/.test(e.code)) chooseFrac(1, +e.code.slice(6) - 1);
+    return;
+  }
   if (mode === "single") {
     if (e.key >= "0" && e.key <= "9") pressKey(0, e.key);
     else if (e.key === "Enter") { e.preventDefault(); pressKey(0, "ok"); }
@@ -1149,16 +1394,25 @@ function boardKey(d, pen) {
   return pen ? d : d + "_np";
 }
 const penLabel = key => key.endsWith("_np") ? "😇 無懲罰" : "😈 有懲罰";
+// 目前開始畫面選擇的題型（arith / friends / fractions）
+function selGameType() {
+  return document.querySelector('#gameTypeRow input:checked').value;
+}
+// 題型 + 子選項 → 難度鍵（同時是紀錄/排行榜的分類鍵）
+function selDiffKey() {
+  const t = selGameType();
+  if (t === "friends") return "friends";
+  if (t === "fractions") return "fractions_" + document.querySelector('#fracRow input:checked').value;
+  return document.querySelector('#diffRow input:checked').value;
+}
 function bestKey() {
-  const d = document.querySelector('#diffRow input:checked').value;
-  return "waterballoon_best_" + boardKey(d, selPenalty());
+  return "waterballoon_best_" + boardKey(selDiffKey(), selPenalty());
 }
 // 開始畫面切難度/改名字會快速連續呼叫 showBest，用 token 丟棄過期的非同步結果
 let bestReqId = 0;
 async function showBest() {
   const myReq = ++bestReqId;
-  const d = document.querySelector('#diffRow input:checked').value;
-  const key = boardKey(d, selPenalty());   // 有/無懲罰各有自己的紀錄
+  const key = boardKey(selDiffKey(), selPenalty());   // 有/無懲罰各有自己的紀錄
   const name = $("name1").value.trim();
 
   // 先用本機快取即時顯示，避免等網路時空白
@@ -1187,12 +1441,18 @@ async function renderLeaderboard(key, myReq) {
         `${i + 1}. ${esc(r.name)} — <b>${r.best}</b> 題`).join("<br>")
     : "";
 }
-function onDiffChange() {
+// 題型切換：只顯示該題型的子選項
+function onTypeChange() {
   showBest();
-  const special = document.querySelector('#diffRow input:checked').value === "friends";
-  $("opsGroup").classList.toggle("hidden", special);       // 好朋友難度不選運算，改選湊十題型
-  $("friendsGroup").classList.toggle("hidden", !special);
-  $("diffHint").textContent = special ? "🤝 練習湊成 10 的好朋友，幫小朋友熟悉湊十的數對" : "";
+  const t = selGameType();
+  $("opsGroup").classList.toggle("hidden", t !== "arith");
+  $("arithDiffGroup").classList.toggle("hidden", t !== "arith");
+  $("friendsGroup").classList.toggle("hidden", t !== "friends");
+  $("fracGroup").classList.toggle("hidden", t !== "fractions");
+  $("diffHint").textContent =
+    t === "friends"   ? "🤝 練習湊成 10 的好朋友，幫小朋友熟悉湊十的數對"
+    : t === "fractions" ? "🔍 看圖形塗色的比例，從四個選項選出正確的分數"
+    : "";
 }
 // 答錯懲罰開關：還原上次設定、變更時記住並刷新紀錄/排行榜
 if (localStorage.getItem("wb_penalty") === "0") {
@@ -1203,8 +1463,10 @@ $("penaltyRow").addEventListener("change", () => {
   showBest();
 });
 
-$("diffRow").addEventListener("change", onDiffChange);
-onDiffChange();
+$("gameTypeRow").addEventListener("change", onTypeChange);
+$("diffRow").addEventListener("change", showBest);
+$("fracRow").addEventListener("change", showBest);
+onTypeChange();
 
 // 雙人模式才顯示第二個名字欄
 $("modeRow").addEventListener("change", () => {
@@ -1282,12 +1544,15 @@ showBest();   // 名字填好後再查一次個人最佳
 
 function startGame() {
   mode = document.querySelector('#modeRow input:checked').value;
-  diff = DIFF[document.querySelector('#diffRow input:checked').value];
+  curDiffKey = selDiffKey();
+  diff = DIFF[curDiffKey];
   penaltyOn = selPenalty();
-  // 「好朋友」難度固定練習湊十，不看運算選擇；其他難度至少要選一種運算
+  // 「湊十」固定練湊十、「觀察分數」看圖選分數，都不看運算選擇；四則運算至少要選一種
   if (diff.special === "friends") {
     ops = [];
     friendsMode = document.querySelector('#friendsRow input:checked').value;  // add / sub / mixed
+  } else if (diff.special === "fractions") {
+    ops = [];
   } else {
     ops = [...document.querySelectorAll("#opsRow input:checked")].map(c => c.value);
     if (ops.length === 0) { $("warnMsg").textContent = "至少要選一種運算喔！"; return; }
@@ -1315,6 +1580,12 @@ function startGame() {
     pad.addEventListener("click", e => {
       const b = e.target.closest("button");
       if (b) pressKey(+pad.dataset.player, b.dataset.k);
+    });
+  });
+  document.querySelectorAll("#units .fracPad").forEach(pad => {
+    pad.addEventListener("click", e => {
+      const b = e.target.closest("button");
+      if (b) chooseFrac(+pad.dataset.player, +b.dataset.k);
     });
   });
 
@@ -1346,14 +1617,13 @@ function gameOver(popped) {
 async function showFinal(popped) {
   if (mode === "single") {
     const p = players[0];
-    const d = document.querySelector('#diffRow input:checked').value;
-    const cloudKey = boardKey(d, penaltyOn);   // 有/無懲罰分開計榜
+    const cloudKey = boardKey(curDiffKey, penaltyOn);   // 有/無懲罰分開計榜
     $("overTitle").textContent = "💥 水球破掉啦！";
     $("overBody").innerHTML =
       `${esc(p.name)} 答對：<b>${p.score}</b> 題<br>撐了：<b>${fmt(elapsed)}</b>`;
 
-    // 本機快取：立即可見、離線也有
-    const key = bestKey();
+    // 本機快取：立即可見、離線也有（用本局的難度鍵，不受選單後續變動影響）
+    const key = "waterballoon_best_" + cloudKey;
     const localBest = parseInt(localStorage.getItem(key) || "0", 10);
     if (p.score > localBest) localStorage.setItem(key, p.score);
 
@@ -1401,7 +1671,10 @@ function goToMenu() {
 }
 
 /* ====== 完整排行榜畫面 ====== */
-const DIFF_LABELS = { easy: "🐣 簡單", medium: "🐥 中等", hard: "🦅 困難", friends: "🤝 湊十" };
+const DIFF_LABELS = {
+  easy: "🐣 簡單", medium: "🐥 中等", hard: "🦅 困難", friends: "🤝 湊十",
+  fractions_easy: "🔍 分數‧不約分", fractions_hard: "🔍 分數‧約分",
+};
 let boardDiff = "easy";
 let boardPen = true;   // 排行榜畫面目前顯示「有懲罰」還是「無懲罰」的榜
 
@@ -1453,7 +1726,7 @@ async function renderBoardScreen(d) {
 }
 
 function openBoard() {
-  const d = document.querySelector('#diffRow input:checked').value;  // 預設帶入目前選的難度
+  const d = selDiffKey();   // 預設帶入目前選的題型/難度
   boardPen = selPenalty();                                           // 與開始畫面的懲罰開關同步
   $("startScreen").classList.remove("active");
   $("boardScreen").classList.add("active");

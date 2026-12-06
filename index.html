@@ -276,15 +276,18 @@
     width: min(460px, 92vw); max-height: 90vh;
   }
   #boardCard h2 { color: #1577c2; font-size: 1.7rem; }
-  #boardTabs, #boardPenaltyTabs { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; }
+  #boardTabs, #boardPenaltyTabs, #boardVariantTabs { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; }
   #boardPenaltyTabs { margin-bottom: -6px; }
-  #boardTabs button, #boardPenaltyTabs button {
+  #boardVariantTabs { margin-top: -6px; }
+  #boardTabs button, #boardPenaltyTabs button, #boardVariantTabs button {
     font-family: inherit; font-size: .95rem; font-weight: bold;
     color: #555; background: #eef2f5; border: 2px solid transparent;
     border-radius: 999px; padding: 6px 14px; cursor: pointer; transition: all .12s;
   }
+  #boardVariantTabs button { font-size: .88rem; padding: 4px 12px; }
   #boardTabs button.active { color: #fff; background: #1e90d6; }
   #boardPenaltyTabs button.active { color: #fff; background: #fb8c00; }
+  #boardVariantTabs button.active { color: #fff; background: #43a047; }
   #boardList {
     width: 100%; overflow-y: auto; display: flex; flex-direction: column; gap: 6px;
     min-height: 120px;
@@ -301,6 +304,8 @@
     overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .rankRow .pts { color: #fb8c00; font-weight: bold; }
   .rankRow .pts small { color: #999; font-weight: normal; font-size: .8rem; }
+  .rankRow .tm { color: #888; font-size: .8rem; min-width: 6.5em; text-align: right; flex: none; }
+  .board .t { color: #999; font-size: .8rem; }
   .boardMsg { color: #888; text-align: center; padding: 30px 10px; line-height: 1.6; }
   #boardBackBtn {
     font-family: inherit; font-size: 1.05rem; font-weight: bold;
@@ -444,6 +449,7 @@
     <h2>🏆 排行榜</h2>
     <div id="boardPenaltyTabs"></div>
     <div id="boardTabs"></div>
+    <div id="boardVariantTabs"></div>
     <div id="boardList"></div>
     <button id="boardBackBtn">← 回主選單</button>
   </div>
@@ -491,25 +497,36 @@ initCloud();
 function scoreDocId(name, d) {
   return encodeURIComponent(name.trim().toLowerCase()) + "__" + d;
 }
-// 讀某玩家在某難度的最佳成績；失敗或未設定回傳 null
+// 成績 = { best: 答對題數, avg: 平均每題答對秒數（從題目出現到答對，含答錯重試的時間） }
+// 排名規則：先比答對題數，同分再比答題速度（平均秒數越少越好）。
+// 舊紀錄沒有 avg（null），同分時排在有速度的紀錄後面。
+const toRec = data => ({
+  best: (data && data.best) || 0,
+  avg: data && typeof data.avg === "number" ? data.avg : null,
+});
+const avgRank = r => r.avg == null ? Infinity : r.avg;
+const betterThan = (a, b) => a.best > b.best || (a.best === b.best && avgRank(a) < avgRank(b));
+const byRank = (a, b) => (b.best || 0) - (a.best || 0) || avgRank(toRec(a)) - avgRank(toRec(b));
+const avgText = avg => `${avg.toFixed(2)} 秒/題`;
+const recText = r => `${r.best} 題` + (r.avg != null ? `（平均 ${avgText(r.avg)}）` : "");
+// 讀某玩家在某難度的最佳成績 {best, avg}；沒有紀錄回傳 {0, null}；失敗或未設定回傳 null
 async function cloudGetBest(name, d) {
   if (!cloudReady || !name) return null;
   try {
     const snap = await db.collection("scores").doc(scoreDocId(name, d)).get();
-    return snap.exists ? (snap.data().best || 0) : 0;
+    return toRec(snap.exists ? snap.data() : null);
   } catch (e) { console.warn("讀取雲端紀錄失敗：", e); return null; }
 }
-// 上傳成績：用交易確保只有「比舊紀錄高」才寫入（也符合安全規則）
-async function cloudSubmit(name, d, score) {
-  if (!cloudReady || !name) return;
+// 上傳成績：用交易確保只有「比舊紀錄好」才寫入（也符合安全規則）
+async function cloudSubmit(name, d, rec) {
+  if (!cloudReady || !name || rec.best <= 0) return;
   try {
     const ref = db.collection("scores").doc(scoreDocId(name, d));
     await db.runTransaction(async tx => {
       const snap = await tx.get(ref);
-      const prev = snap.exists ? (snap.data().best || 0) : 0;
-      if (score > prev) {
+      if (betterThan(rec, toRec(snap.exists ? snap.data() : null))) {
         tx.set(ref, {
-          name: name, diff: d, best: score,
+          name: name, diff: d, best: rec.best, avg: rec.avg,
           updatedAt: firebase.firestore.FieldValue.serverTimestamp(),
         });
       }
@@ -525,7 +542,7 @@ async function cloudLeaderboard(d, n = 5) {
     const q = await db.collection("scores").where("diff", "==", d).get();
     return q.docs
       .map(doc => doc.data())
-      .sort((a, b) => (b.best || 0) - (a.best || 0))
+      .sort(byRank)   // 同分比答題速度
       .slice(0, n);
   } catch (e) { console.warn("讀取排行榜失敗：", e); return []; }
 }
@@ -553,6 +570,7 @@ let players = [];   // { name, level, score, answer, input, lastQ }（分數模�
 let ops = [], diff = null, friendsMode = "mixed";  // friendsMode: add / sub / mixed
 let curDiffKey = "easy";   // 本局的難度鍵（easy/medium/hard/friends/fractions_easy/fractions_hard）
 let penaltyOn = true;   // 本局是否啟用答錯懲罰（開始遊戲時從開關讀入）
+let curBoardKey = "";   // 本局成績要寫入的排行榜鍵（開始遊戲時決定）
 let startTime = 0, elapsed = 0;
 let running = false, rafId = 0, lastT = 0;
 
@@ -1019,6 +1037,7 @@ function genQuestion(i) {
   $("qPost_" + i).textContent = q.post;
   p.input = "";
   renderInput(i);
+  p.qStart = performance.now();   // 答題速度：從題目出現開始計時
 }
 function renderInput(i) {
   $("ansTxt_" + i).innerHTML = players[i].input === "" ? "&nbsp;" : players[i].input;
@@ -1178,6 +1197,7 @@ function genFracQuestion(i) {
   $("shape_" + i).innerHTML = q.svg;
   $("fracPad_" + i).innerHTML = p.fracOpts.map((o, idx) =>
     `<button data-k="${idx}"><small class="kn">${idx + 1}</small><span class="fr"><b>${o[0]}</b><b>${o[1]}</b></span></button>`).join("");
+  p.qStart = performance.now();   // 答題速度：從題目出現開始計時
 }
 function chooseFrac(i, idx) {
   if (!running) return;
@@ -1189,6 +1209,7 @@ function chooseFrac(i, idx) {
   void q.offsetWidth; // 重新觸發動畫
   if (sameFrac(o, p.fracAnswer)) {
     p.score++;
+    p.ansTime += (performance.now() - p.qStart) / 1000;
     $("scoreTxt_" + i).textContent = p.score;
     p.level = Math.max(3, p.level - diff.drain);
     q.classList.add("correct");
@@ -1334,6 +1355,7 @@ function submit(i) {
   void q.offsetWidth; // 重新觸發動畫
   if (parseInt(p.input, 10) === p.answer) {
     p.score++;
+    p.ansTime += (performance.now() - p.qStart) / 1000;
     $("scoreTxt_" + i).textContent = p.score;
     p.level = Math.max(3, p.level - diff.drain);
     q.classList.add("correct");
@@ -1388,12 +1410,28 @@ document.addEventListener("keydown", e => {
 function selPenalty() {
   return document.querySelector('#penaltyRow input:checked').value === "on";
 }
-// 紀錄/排行榜用的難度鍵：有懲罰沿用原本的難度名（既有雲端資料自動歸入「有懲罰」榜），
-// 無懲罰在後面加 "_np"（no penalty），兩個榜就完全分開
-function boardKey(d, pen) {
-  return pen ? d : d + "_np";
+// 排行榜分組：
+//   四則運算 → 選了哪些運算（依 加/減/乘/除 固定順序，例如 "add-sub"）
+//   湊十     → 題型（add / sub / mixed）
+//   分數     → 無
+const OPS_ORDER = ["add", "sub", "mul", "div"];
+const OPS_SYM = { add: "＋", sub: "－", mul: "×", div: "÷" };
+const FRIENDS_LABEL = { add: "＋ 加法", sub: "－ 減法", mixed: "🔀 混合" };
+function variantOf(d, opsList, fMode) {
+  if (d === "friends") return fMode;
+  if (DIFF[d].special === "fractions") return "";
+  return OPS_ORDER.filter(o => opsList.includes(o)).join("-");
+}
+// 紀錄/排行榜鍵 = 難度[_分組][_np]
+//   無懲罰在最後加 "_np"（no penalty），有/無懲罰的榜完全分開
+// 四則運算一個運算都沒選時沒有對應的榜，回傳 null
+function boardKey(d, variant, pen) {
+  if (!variant && !DIFF[d].special) return null;
+  return d + (variant ? "_" + variant : "") + (pen ? "" : "_np");
 }
 const penLabel = key => key.endsWith("_np") ? "😇 無懲罰" : "😈 有懲罰";
+const selOps = () => [...document.querySelectorAll("#opsRow input:checked")].map(c => c.value);
+const selFriendsMode = () => document.querySelector('#friendsRow input:checked').value;
 // 目前開始畫面選擇的題型（arith / friends / fractions）
 function selGameType() {
   return document.querySelector('#gameTypeRow input:checked').value;
@@ -1405,27 +1443,40 @@ function selDiffKey() {
   if (t === "fractions") return "fractions_" + document.querySelector('#fracRow input:checked').value;
   return document.querySelector('#diffRow input:checked').value;
 }
-function bestKey() {
-  return "waterballoon_best_" + boardKey(selDiffKey(), selPenalty());
+// 開始畫面目前的選擇 → 排行榜鍵
+function selBoardKey() {
+  const d = selDiffKey();
+  return boardKey(d, variantOf(d, selOps(), selFriendsMode()), selPenalty());
+}
+// 本機最佳紀錄：存成 JSON {best, avg}；舊版只存題數（例如 "12"），讀到時 avg 為 null
+function readLocalBest(key) {
+  try {
+    const v = JSON.parse(localStorage.getItem("waterballoon_best_" + key) || "0");
+    return typeof v === "number" ? toRec({ best: v }) : toRec(v);
+  } catch (e) { return toRec(null); }
+}
+function writeLocalBest(key, rec) {
+  localStorage.setItem("waterballoon_best_" + key, JSON.stringify(rec));
 }
 // 開始畫面切難度/改名字會快速連續呼叫 showBest，用 token 丟棄過期的非同步結果
 let bestReqId = 0;
 async function showBest() {
   const myReq = ++bestReqId;
-  const key = boardKey(selDiffKey(), selPenalty());   // 有/無懲罰各有自己的紀錄
+  const key = selBoardKey();   // 題型、難度、運算/湊十題型、懲罰各有自己的紀錄
   const name = $("name1").value.trim();
+  if (!key) { $("bestLine").textContent = ""; $("boardLine").innerHTML = ""; return; }
 
   // 先用本機快取即時顯示，避免等網路時空白
-  const cached = localStorage.getItem(bestKey());
-  $("bestLine").textContent = cached ? `🏆 此難度最佳紀錄：${cached} 題` : "";
+  const cached = readLocalBest(key);
+  $("bestLine").textContent = cached.best ? `🏆 此難度最佳紀錄：${recText(cached)}` : "";
 
   // 雲端：顯示「這位玩家」在此難度的最佳
   if (cloudReady && name) {
     const best = await cloudGetBest(name, key);
     if (myReq !== bestReqId) return;            // 已被更新的呼叫取代 → 放棄
     if (best != null) {
-      $("bestLine").textContent = best > 0
-        ? `🏆 ${esc(name)} 此難度最佳：${best} 題` : "";
+      $("bestLine").textContent = best.best > 0
+        ? `🏆 ${name} 此難度最佳：${recText(best)}` : "";
     }
   }
   renderLeaderboard(key, myReq);
@@ -1438,7 +1489,8 @@ async function renderLeaderboard(key, myReq) {
   if (myReq !== bestReqId) return;
   $("boardLine").innerHTML = rows.length
     ? `🏅 排行榜（${penLabel(key)}）<br>` + rows.map((r, i) =>
-        `${i + 1}. ${esc(r.name)} — <b>${r.best}</b> 題`).join("<br>")
+        `${i + 1}. ${esc(r.name)} — <b>${r.best}</b> 題` +
+        (r.avg != null ? ` <span class="t">⚡${avgText(r.avg)}</span>` : "")).join("<br>")
     : "";
 }
 // 題型切換：只顯示該題型的子選項
@@ -1466,6 +1518,8 @@ $("penaltyRow").addEventListener("change", () => {
 $("gameTypeRow").addEventListener("change", onTypeChange);
 $("diffRow").addEventListener("change", showBest);
 $("fracRow").addEventListener("change", showBest);
+$("opsRow").addEventListener("change", showBest);
+$("friendsRow").addEventListener("change", showBest);
 onTypeChange();
 
 // 雙人模式才顯示第二個名字欄
@@ -1557,6 +1611,7 @@ function startGame() {
     ops = [...document.querySelectorAll("#opsRow input:checked")].map(c => c.value);
     if (ops.length === 0) { $("warnMsg").textContent = "至少要選一種運算喔！"; return; }
   }
+  curBoardKey = boardKey(curDiffKey, variantOf(curDiffKey, ops, friendsMode), penaltyOn);
   $("warnMsg").textContent = "";
   const typed = [$("name1").value.trim(), $("name2").value.trim()];
   const names = [typed[0] || "玩家 1", typed[1] || "玩家 2"];
@@ -1570,6 +1625,7 @@ function startGame() {
   players = Array.from({ length: n }, (_, i) => ({
     // named：是否真的有打名字（沒打就不上傳雲端，避免「玩家 1」洗榜）
     name: names[i], named: !!typed[i], level: START_LEVEL, score: 0, answer: 0, input: "", lastQ: "",
+    qStart: 0, ansTime: 0,   // 答題速度：本題出現時間、答對題目累計花的秒數
   }));
 
   // 建立舞台
@@ -1617,29 +1673,33 @@ function gameOver(popped) {
 async function showFinal(popped) {
   if (mode === "single") {
     const p = players[0];
-    const cloudKey = boardKey(curDiffKey, penaltyOn);   // 有/無懲罰分開計榜
+    const cloudKey = curBoardKey;   // 開始遊戲時決定（不受選單後續變動影響）
     $("overTitle").textContent = "💥 水球破掉啦！";
     $("overBody").innerHTML =
-      `${esc(p.name)} 答對：<b>${p.score}</b> 題<br>撐了：<b>${fmt(elapsed)}</b>`;
+      `${esc(p.name)} 答對：<b>${p.score}</b> 題<br>撐了：<b>${fmt(elapsed)}</b>` +
+      (p.score ? `<br>答題速度：平均 <b>${avgText(p.ansTime / p.score)}</b>` : "");
+
+    // 本局成績：答對題數 + 平均每題答對秒數（取到 0.01 秒），同分時比答題速度
+    const rec = { best: p.score, avg: p.score ? Math.max(0.01, Math.round(p.ansTime / p.score * 100) / 100) : null };
+    const isNew = prev => rec.best > 0 && betterThan(rec, prev);
 
     // 本機快取：立即可見、離線也有（用本局的難度鍵，不受選單後續變動影響）
-    const key = "waterballoon_best_" + cloudKey;
-    const localBest = parseInt(localStorage.getItem(key) || "0", 10);
-    if (p.score > localBest) localStorage.setItem(key, p.score);
+    const localBest = readLocalBest(cloudKey);
+    if (isNew(localBest)) writeLocalBest(cloudKey, rec);
 
     if (cloudReady && p.named) {
       // 雲端：用「這位玩家」的舊紀錄判斷是否破紀錄，再上傳
       $("newBestTxt").textContent = "☁️ 上傳成績中…";
       const prev = await cloudGetBest(p.name, cloudKey);
       const prevBest = prev == null ? localBest : prev;   // 讀失敗就退回本機
-      await cloudSubmit(p.name, cloudKey, p.score);
-      $("newBestTxt").textContent = p.score > prevBest
+      await cloudSubmit(p.name, cloudKey, rec);
+      $("newBestTxt").textContent = isNew(prevBest)
         ? "🎉 新紀錄！"
-        : (prevBest ? `${esc(p.name)} 最佳紀錄：${prevBest} 題` : "");
+        : (prevBest.best ? `${p.name} 最佳紀錄：${recText(prevBest)}` : "");
     } else {
       // 沒填名字或未啟用雲端 → 只用本機紀錄
-      $("newBestTxt").textContent = p.score > localBest
-        ? "🎉 新紀錄！" : (localBest ? `最佳紀錄：${localBest} 題` : "");
+      $("newBestTxt").textContent = isNew(localBest)
+        ? "🎉 新紀錄！" : (localBest.best ? `最佳紀錄：${recText(localBest)}` : "");
     }
   } else {
     const [p0, p1] = players;
@@ -1677,6 +1737,35 @@ const DIFF_LABELS = {
 };
 let boardDiff = "easy";
 let boardPen = true;   // 排行榜畫面目前顯示「有懲罰」還是「無懲罰」的榜
+let boardOps = ["add", "sub"];   // 四則運算榜：目前看的運算組合（可複選）
+let boardFMode = "mixed";        // 湊十榜：目前看的題型
+
+// 分組列：四則運算 = 運算按鈕（可複選）；湊十 = 題型按鈕（單選）；分數 = 不顯示
+function renderVariantTabs(d) {
+  const box = $("boardVariantTabs");
+  if (d === "friends") {
+    box.innerHTML = Object.entries(FRIENDS_LABEL).map(([k, label]) =>
+      `<button data-fmode="${k}" class="${k === boardFMode ? "active" : ""}">${label}</button>`).join("");
+  } else if (DIFF[d].special === "fractions") {
+    box.innerHTML = "";
+  } else {
+    box.innerHTML = OPS_ORDER.map(o =>
+      `<button data-op="${o}" class="${boardOps.includes(o) ? "active" : ""}">${OPS_SYM[o]}</button>`).join("");
+  }
+}
+$("boardVariantTabs").addEventListener("click", e => {
+  const btn = e.target.closest("button");
+  if (!btn) return;
+  if (btn.dataset.fmode) boardFMode = btn.dataset.fmode;
+  else if (btn.dataset.op) {
+    const o = btn.dataset.op;
+    if (boardOps.includes(o)) {
+      if (boardOps.length === 1) return;   // 至少保留一種運算
+      boardOps = boardOps.filter(x => x !== o);
+    } else boardOps = [...boardOps, o];
+  }
+  renderBoardScreen(boardDiff);
+});
 
 // 建立有/無懲罰分頁（只建一次）
 $("boardPenaltyTabs").innerHTML =
@@ -1701,6 +1790,8 @@ async function renderBoardScreen(d) {
     b.classList.toggle("active", b.dataset.diff === d));   // 標示作用中分頁
   $("boardPenaltyTabs").querySelectorAll("button").forEach(b =>
     b.classList.toggle("active", (b.dataset.pen === "on") === pen));
+  renderVariantTabs(d);
+  const key = boardKey(d, variantOf(d, boardOps, boardFMode), pen);
 
   if (!cloudReady) {
     $("boardList").innerHTML =
@@ -1708,8 +1799,8 @@ async function renderBoardScreen(d) {
     return;
   }
   $("boardList").innerHTML = `<div class="boardMsg">載入中…</div>`;
-  const rows = await cloudLeaderboard(boardKey(d, pen), 10);
-  if (boardDiff !== d || boardPen !== pen) return;  // 載入期間又切到別的分頁 → 放棄這次結果
+  const rows = await cloudLeaderboard(key, 10);
+  if (boardKey(boardDiff, variantOf(boardDiff, boardOps, boardFMode), boardPen) !== key) return;  // 載入期間又切到別的分頁 → 放棄這次結果
 
   if (!rows.length) {
     $("boardList").innerHTML =
@@ -1722,12 +1813,16 @@ async function renderBoardScreen(d) {
       <span class="pos">${i < 3 ? medal[i] : (i + 1)}</span>
       <span class="who">${esc(r.name)}</span>
       <span class="pts">${r.best} <small>題</small></span>
+      <span class="tm">${r.avg != null ? "⚡" + avgText(r.avg) : ""}</span>
     </div>`).join("");
 }
 
 function openBoard() {
   const d = selDiffKey();   // 預設帶入目前選的題型/難度
   boardPen = selPenalty();                                           // 與開始畫面的懲罰開關同步
+  const o = selOps();
+  if (o.length) boardOps = o;                                        // 與開始畫面的運算選擇同步
+  boardFMode = selFriendsMode();
   $("startScreen").classList.remove("active");
   $("boardScreen").classList.add("active");
   renderBoardScreen(d);

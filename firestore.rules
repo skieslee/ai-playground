@@ -1,0 +1,32 @@
+rules_version = '2';
+
+// 水球數學大挑戰的 Firestore 安全規則
+// 部署：firebase deploy --only firestore:rules
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // 成績：文件 id = 「名字__排行榜鍵」，一位玩家在一個榜只有一筆最佳紀錄
+    match /scores/{docId} {
+      allow read: if true;
+      allow create: if validScore(request.resource.data);
+      // 只能改成更好的成績（題數更多，或同題數但平均答題秒數更少），而且不能換到別的榜
+      // 沒有 avg 欄位（舊紀錄、舊版網頁）當作非常慢
+      allow update: if validScore(request.resource.data)
+                    && request.resource.data.diff == resource.data.diff
+                    && (request.resource.data.best > resource.data.best
+                        || (request.resource.data.best == resource.data.best
+                            && request.resource.data.get('avg', 999999) < resource.data.get('avg', 999999)));
+      allow delete: if false;
+    }
+
+    function validScore(d) {
+      // avg（平均每題答對秒數）是選填：舊版網頁不會送
+      return d.keys().hasOnly(['name', 'diff', 'best', 'avg', 'updatedAt'])
+          && (!('avg' in d) || (d.avg is number && d.avg > 0 && d.avg <= 3600))
+          && d.name is string && d.name.size() >= 1 && d.name.size() <= 20
+          && d.diff is string && d.diff.size() >= 1 && d.diff.size() <= 200
+          && d.best is int && d.best >= 0 && d.best <= 100000
+          && d.updatedAt == request.time;
+    }
+  }
+}

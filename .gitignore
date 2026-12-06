@@ -1,2 +1,8 @@
 # Claude Code 本機開發設定（不需進版控）
 .claude/
+
+# 開發參考圖（不部署）
+assets/
+
+# Claude 產生的分析報告（不部署）
+reports/

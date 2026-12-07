@@ -184,7 +184,9 @@
     background: #fff; color: #234;
     box-shadow: 0 4px 0 #b9d4e6; transition: transform .08s, box-shadow .08s;
   }
-  .pad button:active { transform: translateY(3px); box-shadow: 0 1px 0 #b9d4e6; }
+  .pad button:active, .pad button.pressed { transform: translateY(3px); box-shadow: 0 1px 0 #b9d4e6; }
+  /* 遊戲畫面不交給瀏覽器處理捲動/縮放手勢，兩根手指同時按鍵才不會被當成雙指縮放 */
+  #gameScreen, .pad, .pad button, .fracPad, .fracPad button { touch-action: none; }
   .pad .del { background: #ffd6d6; color: #c62828; box-shadow: 0 4px 0 #e8a0a0; }
   .pad .ok  { background: #66bb6a; color: #fff; box-shadow: 0 4px 0 #2e7d32; }
   .keyHint {
@@ -225,7 +227,7 @@
     display: flex; justify-content: center;
     box-shadow: 0 4px 0 #b9d4e6; transition: transform .08s, box-shadow .08s;
   }
-  .fracPad button:active { transform: translateY(3px); box-shadow: 0 1px 0 #b9d4e6; }
+  .fracPad button:active, .fracPad button.pressed { transform: translateY(3px); box-shadow: 0 1px 0 #b9d4e6; }
   .fracPad button.bad { background: #ffd6d6; color: #c62828; }
   .fracPad .kn { position: absolute; top: 4px; left: 9px; font-size: .68rem; color: #9ab5c6; font-weight: normal; }
   .fracPad .fr { display: inline-flex; flex-direction: column; align-items: center; line-height: 1.15; font-size: 1.3rem; }
@@ -1369,6 +1371,24 @@ function submit(i) {
     renderInput(i);
   }
 }
+// 螢幕按鍵：手指一按下就觸發（pointerdown），不等 click。
+// iPhone Safari 在兩根手指同時碰螢幕時會當成多指手勢、不產生 click，雙人對戰就沒辦法同時按；
+// pointerdown 每根手指各自觸發，兩位玩家可以同時按。preventDefault 避免之後再補發滑鼠事件。
+function onPadPress(pad, handler) {
+  pad.addEventListener("pointerdown", e => {
+    if (e.pointerType === "mouse" && e.button !== 0) return;   // 只認滑鼠左鍵
+    const b = e.target.closest("button");
+    if (!b || !pad.contains(b)) return;
+    e.preventDefault();
+    b.classList.add("pressed");                  // 按下的視覺回饋（iOS 上 :active 不一定會出現）
+    setTimeout(() => b.classList.remove("pressed"), 120);
+    handler(b);
+  });
+}
+// 遊戲中擋掉 iOS 的雙指縮放手勢（兩位玩家同時按時不會被當成縮放）
+document.addEventListener("gesturestart", e => {
+  if ($("gameScreen").classList.contains("active")) e.preventDefault();
+});
 function pressKey(i, k) {
   if (!running) return;
   const p = players[i];
@@ -1632,18 +1652,10 @@ function startGame() {
   $("units").innerHTML = players.map((p, i) => unitHTML(i, p.name)).join("");
   $("gameScreen").classList.toggle("mode-duo", n === 2);
   $("gameScreen").classList.toggle("mode-single", n === 1);
-  document.querySelectorAll("#units .pad").forEach(pad => {
-    pad.addEventListener("click", e => {
-      const b = e.target.closest("button");
-      if (b) pressKey(+pad.dataset.player, b.dataset.k);
-    });
-  });
-  document.querySelectorAll("#units .fracPad").forEach(pad => {
-    pad.addEventListener("click", e => {
-      const b = e.target.closest("button");
-      if (b) chooseFrac(+pad.dataset.player, +b.dataset.k);
-    });
-  });
+  document.querySelectorAll("#units .pad").forEach(pad =>
+    onPadPress(pad, b => pressKey(+pad.dataset.player, b.dataset.k)));
+  document.querySelectorAll("#units .fracPad").forEach(pad =>
+    onPadPress(pad, b => chooseFrac(+pad.dataset.player, +b.dataset.k)));
 
   $("timeTxt").textContent = "0:00";
   $("dangerVignette").style.opacity = 0;

@@ -1,51 +1,81 @@
 @echo off
 REM ============================================================
-REM  deploy.cmd - 一鍵把遊戲更新部署到 GitHub Pages
+REM  deploy.cmd - one-click deploy
+REM    1. Firestore security rules
+REM    2. Website (public/) to Firebase Hosting
+REM    3. Commit and push to GitHub (code backup)
 REM
-REM  用法：
-REM    deploy.cmd                直接部署（自動用時間當 commit 訊息）
-REM    deploy.cmd 修好音樂問題    用自訂訊息部署
+REM  Usage:
+REM    deploy.cmd                 commit message = current date/time
+REM    deploy.cmd fix music       custom commit message
 REM
-REM  部署後 1~2 分鐘，網站會自動更新：
-REM    https://skieslee.github.io/ai-playground/
+REM  Requires Firebase CLI, logged in:
+REM    npm install -g firebase-tools
+REM    firebase login
+REM
+REM  Site: https://math-game-b5295.web.app/
+REM
+REM  NOTE: keep this file ASCII-only. cmd.exe reads .cmd files in the
+REM  console code page (cp950), so UTF-8 Chinese text here can make it
+REM  misread lines and run the wrong commands.
 REM ============================================================
 
 setlocal
 cd /d "%~dp0"
 
-REM --- commit 訊息：用參數，沒給就用日期時間 ---
+REM Commit message: all arguments, or date/time if none. Quotes are
+REM removed so a quoted message cannot break the commands below.
 set "MSG=%*"
-if "%MSG%"=="" set "MSG=Update game (%date% %time%)"
+if not defined MSG set "MSG=Update game (%date% %time%)"
+set "MSG=%MSG:"=%"
 
+REM Rules first, then the site: a new page that changes score fields
+REM must not hit the old rules.
 echo.
-echo === 1/3 加入變更 ===
-git add -A
-
-REM --- 有變更才 commit（沒變更就跳過，避免出錯）---
-git diff --cached --quiet
+echo === 1/4 Deploy Firestore rules ===
+call firebase deploy --only firestore:rules
 if errorlevel 1 (
   echo.
-  echo === 2/3 建立 commit ===
-  echo    訊息：%MSG%
-  git commit -m "%MSG%"
-) else (
-  echo.
-  echo === 2/3 沒有檔案變更，略過 commit ===
+  echo [ERROR] Rules deploy failed. Check the network and run "firebase login".
+  pause
+  exit /b 1
 )
 
 echo.
-echo === 3/3 推送到 GitHub ===
+echo === 2/4 Deploy website to Firebase Hosting ===
+call firebase deploy --only hosting
+if errorlevel 1 (
+  echo.
+  echo [ERROR] Website deploy failed. Check the network and run "firebase login".
+  pause
+  exit /b 1
+)
+
+echo.
+echo === 3/4 Commit ===
+git add -A
+git diff --cached --quiet
+if errorlevel 1 (
+  git commit -m "%MSG%"
+) else (
+  echo    No changes, skipping commit.
+)
+
+echo.
+echo === 4/4 Push to GitHub ===
 git push
 if errorlevel 1 (
   echo.
-  echo [錯誤] 推送失敗。請確認網路與 GitHub 登入憑證後再試一次。
+  echo [ERROR] Push to GitHub failed. The website is already updated;
+  echo         only the code backup is missing. Check the network and
+  echo         GitHub login, then run this again.
   pause
   exit /b 1
 )
 
 echo.
 echo ============================================================
-echo  完成！1~2 分鐘後到手機/瀏覽器重新整理即可看到更新：
-echo    https://skieslee.github.io/ai-playground/
+echo  Done! Reload the page to see the update:
+echo    https://math-game-b5295.web.app/
 echo ============================================================
 pause

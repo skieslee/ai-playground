@@ -21,11 +21,15 @@ service cloud.firestore {
 
     function validScore(d) {
       // avg（平均每題答對秒數）是選填：舊版網頁不會送
+      // 合理範圍（擋掉最誇張的假成績）：
+      //   name 1~8 字：和網頁名字欄位的 maxlength="8" 一致
+      //   best ≤ 2000：水位越漲越快，2000 題要撐將近 30 分鐘、最後每秒答對 2 題以上，正常玩不到
+      //   avg ≥ 0.2 秒：人不可能平均每題快於 0.2 秒（網頁端也會把 avg 最小值設成 0.2）
       return d.keys().hasOnly(['name', 'diff', 'best', 'avg', 'updatedAt'])
-          && (!('avg' in d) || (d.avg is number && d.avg > 0 && d.avg <= 3600))
-          && d.name is string && d.name.size() >= 1 && d.name.size() <= 20
+          && (!('avg' in d) || (d.avg is number && d.avg >= 0.2 && d.avg <= 3600))
+          && d.name is string && d.name.size() >= 1 && d.name.size() <= 8
           && d.diff is string && d.diff.size() >= 1 && d.diff.size() <= 200
-          && d.best is int && d.best >= 0 && d.best <= 100000
+          && d.best is int && d.best >= 0 && d.best <= 2000
           && d.updatedAt == request.time;
     }
   }

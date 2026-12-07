@@ -6,3 +6,7 @@ assets/
 
 # Claude 產生的分析報告（不部署）
 reports/
+
+# Firebase CLI 的部署快取與錯誤紀錄（不需進版控）
+.firebase/
+firebase-debug.log

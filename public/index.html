@@ -1692,7 +1692,8 @@ async function showFinal(popped) {
       (p.score ? `<br>答題速度：平均 <b>${avgText(p.ansTime / p.score)}</b>` : "");
 
     // 本局成績：答對題數 + 平均每題答對秒數（取到 0.01 秒），同分時比答題速度
-    const rec = { best: p.score, avg: p.score ? Math.max(0.01, Math.round(p.ansTime / p.score * 100) / 100) : null };
+    // avg 最小 0.2 秒：和 Firestore 規則的下限一致，避免成績被規則拒絕
+    const rec = { best: p.score, avg: p.score ? Math.max(0.2, Math.round(p.ansTime / p.score * 100) / 100) : null };
     const isNew = prev => rec.best > 0 && betterThan(rec, prev);
 
     // 本機快取：立即可見、離線也有（用本局的難度鍵，不受選單後續變動影響）

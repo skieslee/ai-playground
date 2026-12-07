@@ -2,7 +2,7 @@
 
 一個給小朋友練習算術的網頁小遊戲，靈感來自 [edugames.uz 的數學拔河遊戲](https://edugames.uz/game/arqon/)。
 
-線上遊玩：<https://skieslee.github.io/ai-playground/>
+線上遊玩：<https://math-game-b5295.web.app/>
 
 小朋友頭上頂著一顆水球，水會隨時間越漲越多（而且越久漲越快）；
 **每答對一題，水就會減少一截**，答錯則會多加一點水（可關閉）。
@@ -91,11 +91,11 @@
 
 整個遊戲就是**一個 HTML 檔**，不需要安裝任何東西：
 
-- 直接用瀏覽器開啟 `index.html` 即可遊玩；或
+- 直接用瀏覽器開啟 `public/index.html` 即可遊玩；或
 - 用任何靜態伺服器，例如：
 
   ```
-  python -m http.server 8765
+  python -m http.server 8765 --directory public
   ```
 
   然後開啟 <http://localhost:8765>。手機和電腦在同一個網路時，可用「電腦的區域網路 IP:8765」在手機上測試。
@@ -104,40 +104,53 @@
 
 ## 部署
 
-### 網站（GitHub Pages）
+網站放在 **Firebase Hosting**，Firestore 安全規則也用同一個 Firebase 專案。需要先安裝並登入 [Firebase CLI](https://firebase.google.com/docs/cli)（`npm install -g firebase-tools`、`firebase login`），專案已在 `.firebaserc` 設定好。
 
-執行 `deploy.cmd`（可加 commit 訊息，例如 `deploy.cmd 修好音樂問題`），它會 `git add -A`、commit、`git push`。1～2 分鐘後 <https://skieslee.github.io/ai-playground/> 就會更新。
+### 一鍵部署
 
-> `deploy.cmd` 會把所有沒被 `.gitignore` 排除的檔案一起推上去，而且整個 repo 都會公開在 GitHub Pages 上。
+執行 `deploy.cmd`（可加 commit 訊息，例如 `deploy.cmd 修好音樂問題`），它會依序：
 
-### Firestore 安全規則
+1. 部署 Firestore 安全規則（`firebase deploy --only firestore:rules`）。
+2. 把 `public/` 部署到 Firebase Hosting（`firebase deploy --only hosting`），網站馬上更新：<https://math-game-b5295.web.app/>。
+3. `git add -A`、commit、`git push` 到 GitHub，備份程式碼。
 
-規則寫在 `firestore.rules`，修改後需要用 [Firebase CLI](https://firebase.google.com/docs/cli) 部署（專案已在 `.firebaserc` 設定好）：
+> 只有 `public/` 資料夾裡的檔案會公開在網站上，`README.md`、`reports/`、`assets/` 等都不會上傳到 Hosting。
+> 網站設定成 `Cache-Control: no-cache`，玩家重新整理就會拿到最新版。
+> `deploy.cmd` 裡只能寫英文（ASCII）。cmd 會用系統的 cp950 編碼讀檔，裡面有 UTF-8 中文時可能讀錯行，執行到錯的指令。
+
+### 只部署其中一項
 
 ```
-firebase deploy --only firestore:rules
+firebase deploy --only firestore:rules   # 只部署安全規則
+firebase deploy --only hosting           # 只部署網站
 ```
 
-> 如果改了成績的資料欄位，要**先部署規則、再部署網站**，否則新版網頁上傳成績會被舊規則拒絕。
+> 如果改了成績的資料欄位，要**先部署規則、再部署網站**，否則新版網頁上傳成績會被舊規則拒絕。`deploy.cmd` 已經照這個順序。
+
+### 舊網址（GitHub Pages）
+
+網站原本放在 GitHub Pages（<https://skieslee.github.io/ai-playground/>）。repo 根目錄的 `index.html` 現在只是轉址頁，會把舊網址自動轉到新網址。免費的 GitHub 帳號把 repo 改成 private 後，GitHub Pages 會下線，到時候這個檔案就可以刪掉。
 
 ## 檔案結構
 
 ```
 math-game/
-├── index.html        # 遊戲本體（HTML + CSS + JavaScript 全部在這一個檔案）
+├── public/
+│   └── index.html    # 遊戲本體（HTML + CSS + JavaScript 全部在這一個檔案），部署到 Firebase Hosting
+├── index.html        # 舊 GitHub Pages 網址的轉址頁
 ├── README.md         # 本說明文件
-├── deploy.cmd        # 一鍵部署到 GitHub Pages
+├── deploy.cmd        # 一鍵部署（Firestore 規則 → Firebase Hosting → 推到 GitHub）
 ├── firestore.rules   # Firestore 安全規則
-├── firebase.json     # Firebase CLI 設定（指定規則檔）
+├── firebase.json     # Firebase CLI 設定（規則檔、Hosting 資料夾與快取設定）
 ├── .firebaserc       # Firebase CLI 預設專案
-└── .gitignore        # 排除 .claude/、assets/、reports/
+└── .gitignore        # 排除 .claude/、assets/、reports/、.firebase/
 ```
 
 > `assets/`（開發參考圖）、`reports/`（分析報告）、`.claude/`（Claude Code 本機設定）都不進版控、不會被部署。
 
 ## 設定調整
 
-所有可調整的數值都集中在 `index.html` 的 `<script>` 開頭，搜尋「**遊戲平衡設定**」即可找到。
+所有可調整的數值都集中在 `public/index.html` 的 `<script>` 開頭，搜尋「**遊戲平衡設定**」即可找到。
 
 ### 難度參數：`DIFF`
 
@@ -233,7 +246,7 @@ const DIFF = {
 
 ## 雲端設定（Firebase）
 
-- Firebase 專案設定在 `index.html` 的 `FIREBASE_CONFIG`（搜尋「雲端紀錄設定」）。這段設定本來就會公開在網頁上，安全性由 Firestore 安全規則把關。把 `projectId` 清空就會變成純本機模式。
+- Firebase 專案設定在 `public/index.html` 的 `FIREBASE_CONFIG`（搜尋「雲端紀錄設定」）。這段設定本來就會公開在網頁上，安全性由 Firestore 安全規則把關。把 `projectId` 清空就會變成純本機模式。
 - 成績存在 collection `scores`，每筆文件：
 
   | 欄位 | 內容 |
@@ -242,10 +255,10 @@ const DIFF = {
   | `name` | 玩家名字（顯示用，保留大小寫） |
   | `diff` | 排行榜鍵（見上方 `boardKey`） |
   | `best` | 答對題數 |
-  | `avg` | 平均每題答對秒數（取到 0.01 秒；舊紀錄沒有這個欄位） |
+  | `avg` | 平均每題答對秒數（取到 0.01 秒，最小 0.2 秒；舊紀錄沒有這個欄位） |
   | `updatedAt` | 伺服器時間 |
 
-- `firestore.rules` 的限制：任何人都可以讀；只能寫入上述欄位；只能把紀錄改成**更好**的成績（題數更多，或同題數但 `avg` 更小）；不能換到別的榜；不能刪除。
+- `firestore.rules` 的限制：任何人都可以讀；只能寫入上述欄位；名字 1～8 個字（和名字欄位的長度上限一致）、`best` 最多 2000 題、`avg` 介於 0.2～3600 秒，擋掉最誇張的假成績；只能把紀錄改成**更好**的成績（題數更多，或同題數但 `avg` 更小）；不能換到別的榜；不能刪除。
 - 目前沒有登入機制，任何人都能用任何名字上傳成績。給小朋友在家或班上玩通常沒問題；需要防止冒名的話，要另外加上 Firebase 帳號登入。
 
 ## 遊戲規則細節

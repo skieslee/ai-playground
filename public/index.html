@@ -419,6 +419,16 @@
   .ft.shield { color: #0288d1; }
   .ft.hit    { color: #e53935; }
   .ft.atk    { color: #1e88e5; }
+  .ft.warm   { color: #2e7d32; font-size: 1.6rem; }
+  .ft.last {
+    color: #fff; font-size: clamp(1.3rem, 3.2vw, 2.1rem); text-align: center; line-height: 1.3;
+    background: linear-gradient(180deg,#ff7043,#e53935); padding: 10px 22px; border-radius: 18px;
+    text-shadow: 0 2px 0 rgba(0,0,0,.25); box-shadow: 0 6px 0 #b71c1c, 0 12px 30px rgba(0,0,0,.25);
+    animation: popBanner 2s ease-out both;
+  }
+  .ft.last small { display: block; font-size: .55em; font-weight: bold; opacity: .92; }
+  .uhud .status.last { background: #e53935; color: #fff; animation: lastPulse .5s ease-in-out infinite alternate; }
+  @keyframes lastPulse { to { transform: scale(1.12); } }
   .ft.power {
     color: #fff; font-size: clamp(1.3rem, 3.2vw, 2.1rem); text-align: center; line-height: 1.3;
     background: linear-gradient(180deg,#7c4dff,#536dfe); padding: 10px 22px; border-radius: 18px;
@@ -529,6 +539,14 @@
     <div class="optRow" id="modeRow">
       <label><input type="radio" name="mode" value="single" checked>👦 單人挑戰</label>
       <label><input type="radio" name="mode" value="duo">👦👧 雙人對戰</label>
+    </div>
+  </div>
+
+  <div class="optGroup">
+    <div class="label">玩法</div>
+    <div class="optRow" id="playRow">
+      <label><input type="radio" name="play" value="challenge" checked>🏆 挑戰模式<br><small>越漲越快・上排行榜</small></label>
+      <label><input type="radio" name="play" value="practice">🌱 練習模式<br><small>跟著你的速度・不上榜</small></label>
     </div>
   </div>
 
@@ -765,6 +783,22 @@ const ATTACK_WATER    = 8;       // 雙人：連擊水彈讓對手加水 %
 const BOMB_WATER      = 18;      // 雙人：💣 道具水彈讓對手加水 %
 const STAGE_EVERY     = 10;      // 每答對幾題換關（換背景場景）
 const STAR_GOALS      = [10, 20, 35];  // 結束畫面拿到 1~3 顆星的答對題數門檻
+
+/* ====== 🌱 練習模式設定：水跟著孩子自己的速度漲（動態難度 DDA），不上排行榜 ====== */
+// 漲速 = 答對扣水 ÷ (孩子目前的速度 × k)。k 越小水漲越快；k 依「答對題數」收緊，所以每局一定會結束，
+// 而且故意答慢也不會多答幾題（只是一局拉長）
+const DDA_PRIOR  = { easy: 8, medium: 10, hard: 12, friends: 6, fractions_easy: 8, fractions_hard: 10 };  // 沒有紀錄時預設的每題秒數（故意猜慢）
+const DDA_WARMUP = 3;      // 前幾題暖身：水不漲，先量孩子的速度
+const DDA_ALPHA  = 0.3;    // 速度用指數移動平均（EMA）追蹤：最近一題佔多少比重
+const DDA_CLAMP  = [1.5, 20];   // 每題秒數先限制在這個範圍再放進平均（擋掉發呆、切分頁的離譜值）
+const DDA_K0     = 1.4;    // 一開始的寬鬆倍數
+const DDA_K_STEP = 0.05;   // 每答對一題收緊多少
+const DDA_K_MIN  = 0.6;    // 最緊到多少
+const DDA_REMEMBER = 1.2;  // 下一局拿上一局記住的速度當預設值時，再放寬幾倍
+const LAST_CHANCE_SAVES = 1;          // 💪 最後一搏：每局可以救幾次
+const LAST_CHANCE_SECS  = [6, 20];    // 最後一搏的時間 = 速度 × 2，限制在這個範圍（秒）
+const LAST_CHANCE_LEVEL = 70;         // 救回來後水位最多剩多少 (%)
+
 const STAGES = [
   { icon: "🌤️", name: "晴朗早晨" },
   { icon: "☀️", name: "大太陽" },
@@ -779,6 +813,8 @@ let players = [];   // { name, level, score, answer, input, lastQ }（分數模�
 let ops = [], diff = null, friendsMode = "mixed";  // friendsMode: add / sub / mixed
 let curDiffKey = "easy";   // 本局的難度鍵（easy/medium/hard/friends/fractions_easy/fractions_hard）
 let penaltyOn = true;   // 本局是否啟用答錯懲罰（開始遊戲時從開關讀入）
+let practice = false;   // 本局是否為 🌱 練習模式（開始遊戲時從開關讀入）
+let curPaceKey = "";    // 本局「記住速度」用的題型鍵（和懲罰無關）
 let curBoardKey = "";   // 本局成績要寫入的排行榜鍵（開始遊戲時決定）
 let startTime = 0, elapsed = 0;
 let running = false, rafId = 0, lastT = 0;
@@ -1496,6 +1532,15 @@ function onCorrect(i) {
   // 扣水 = 基本 + 連擊加成 + 神速加成
   const bonus = Math.min((p.combo - 1) * COMBO_BONUS, COMBO_BONUS_MAX) + (fast ? FAST_BONUS : 0);
   p.level = Math.max(3, p.level - diff.drain - bonus);
+  // 🌱 練習模式：更新速度估計（EMA），先擋掉離譜值
+  if (practice) p.pace += DDA_ALPHA * (Math.min(DDA_CLAMP[1], Math.max(DDA_CLAMP[0], secs)) - p.pace);
+  // 💪 最後一搏中答對 → 救回來
+  const rescued = p.lastChanceUntil > elapsed;
+  if (rescued) {
+    p.rescued = true;
+    p.lastChanceUntil = 0;
+    p.level = Math.min(p.level, LAST_CHANCE_LEVEL);
+  }
   p.hopAt = p.squishAt = now;
   p.joyUntil = now + 650;
   $("scoreTxt_" + i).textContent = p.score;
@@ -1509,7 +1554,9 @@ function onCorrect(i) {
   if (fast) { floatText(q, "⚡ 神速！", "fast", { fy: 0, dy, delay: 90 }); dy -= 40; }
   if (p.combo === FEVER_COMBO) { floatText(q, `🔥 ${p.combo} 連擊！火力全開`, "hot", { fy: 0, dy, delay: 180 }); dy -= 40; }
   else if (p.combo > FEVER_COMBO && p.combo % 5 === 0) { floatText(q, `🔥 ${p.combo} 連擊！`, "hot", { fy: 0, dy, delay: 180 }); dy -= 40; }
-  if (before >= 88) floatText($("kidSvg_" + i), "😅 好險！", "phew", { fy: 0.12, delay: 120 });
+  if (rescued) floatText($("kidSvg_" + i), "😅 救回來了！", "phew", { fy: 0.12, delay: 120 });
+  else if (before >= 88) floatText($("kidSvg_" + i), "😅 好險！", "phew", { fy: 0.12, delay: 120 });
+  if (practice && p.score === DDA_WARMUP) floatText($("kidSvg_" + i), "💧 暖身結束，開始漲水囉！", "warm", { fy: 0.3, delay: 300 });
   burst(q, wasGolden ? ["⭐", "✨", "🌟"] : ["✨", "⭐", "💧"], wasGolden ? 16 : 8);
   sprayDrops(i, 8 + Math.min(p.combo, 10));
 
@@ -1559,7 +1606,10 @@ function renderCombo(i, pop) {
 function updateStatus(i) {
   const p = players[i];
   const left = p.freezeUntil - elapsed;
+  const lastLeft = p.lastChanceUntil - elapsed;
   const parts = [];
+  if (lastLeft > 0) parts.push(`💪 ${Math.ceil(lastLeft)}`);
+  if (practice && p.score < DDA_WARMUP) parts.push(`🌱 暖身 ${p.score}/${DDA_WARMUP}`);
   if (left > 0) parts.push(`❄️ ${Math.ceil(left)}`);
   if (p.shield) parts.push("🛡️");
   const txt = parts.join(" ");
@@ -1568,6 +1618,7 @@ function updateStatus(i) {
   const el = $("status_" + i);
   el.textContent = txt;
   el.classList.toggle("hidden", !txt);
+  el.classList.toggle("last", lastLeft > 0);
 }
 
 /* ====== ⭐ 黃金題道具 ====== */
@@ -1918,9 +1969,11 @@ function loop(t) {
   lastT = t;
   elapsed = (performance.now() - startTime) / 1000;
 
-  const rate = diff.fill0 + diff.fillRamp * elapsed;  // 越久漲越快
+  const rate = diff.fill0 + diff.fillRamp * elapsed;  // 挑戰模式：越久漲越快
   for (const p of players) {
-    if (p.freezeUntil <= elapsed) p.level = Math.min(100, p.level + rate * dt);   // ❄️ 冰凍中不漲水
+    const r = practice ? practiceRate(p) : rate;
+    // ❄️ 冰凍中、💪 最後一搏中都不漲水
+    if (p.freezeUntil <= elapsed && p.lastChanceUntil <= elapsed) p.level = Math.min(100, p.level + r * dt);
     p.shown += (p.level - p.shown) * Math.min(1, dt * 12);   // 畫面水位平滑追上實際水位
   }
   players.forEach((p, i) => { drawBalloon(i, t); updateStatus(i); });
@@ -1934,9 +1987,32 @@ function loop(t) {
   $("dangerVignette").style.opacity = (dl * pulse).toFixed(3);
 
   const popped = [];
-  players.forEach((p, i) => { if (p.level >= 100) popped.push(i); });
+  players.forEach((p, i) => {
+    if (p.level < 100 || p.lastChanceUntil > elapsed) return;   // 還沒滿，或正在最後一搏
+    if (p.saves > 0) startLastChance(i);                          // 💪 練習模式：第一次滿了先給一次機會
+    else popped.push(i);
+  });
   if (popped.length) { gameOver(popped); return; }
   rafId = requestAnimationFrame(loop);
+}
+// 🌱 練習模式的漲速：答對扣水 ÷ (孩子目前的速度 × k)，暖身期間不漲
+function practiceRate(p) {
+  if (p.score < DDA_WARMUP) return 0;
+  const k = Math.max(DDA_K_MIN, DDA_K0 - DDA_K_STEP * p.score);
+  return diff.drain / (p.pace * k);
+}
+// 💪 最後一搏：水滿了先不爆，給一段時間（約兩題的時間），答對一題就救回來
+function startLastChance(i) {
+  const p = players[i];
+  p.saves--;
+  p.level = 100;
+  const secs = Math.round(Math.min(LAST_CHANCE_SECS[1], Math.max(LAST_CHANCE_SECS[0], p.pace * 2)));
+  p.lastChanceUntil = elapsed + secs;
+  p.ouchAt = performance.now();
+  p.ouchUntil = p.ouchAt + 900;
+  floatText($("kidSvg_" + i), `💪 最後機會！<small>${secs} 秒內答對一題，就能救回水球</small>`,
+    "last", { fy: 0.3 });
+  [880, 660, 880, 660].forEach((f, k) => beep(f, .12, "square", .14, k * .14));   // 警報聲
 }
 
 /* ====== 答題 ====== */
@@ -2064,13 +2140,45 @@ function readLocalBest(key) {
 function writeLocalBest(key, rec) {
   localStorage.setItem("waterballoon_best_" + key, JSON.stringify(rec));
 }
+// 🌱 練習模式：記住每位玩家在每種題型上一局的速度 {pace: EMA 秒數, avg: 平均每題秒數}
+// 鍵 = 名字（小寫，沒填名字就是空字串）+ 題型鍵（不分有/無懲罰）
+const selPractice = () => document.querySelector('#playRow input:checked').value === "practice";
+const paceKeyOf = (d, variant) => boardKey(d, variant, true);
+const paceStoreKey = (name, key) => "wb_pace_" + encodeURIComponent((name || "").toLowerCase()) + "__" + key;
+function readPace(name, key) {
+  try {
+    const v = JSON.parse(localStorage.getItem(paceStoreKey(name, key)) || "null");
+    return v && v.pace > 0 ? v : null;
+  } catch (e) { return null; }
+}
+function writePace(name, key, rec) {
+  localStorage.setItem(paceStoreKey(name, key), JSON.stringify(rec));
+}
 // 開始畫面切難度/改名字會快速連續呼叫 showBest，用 token 丟棄過期的非同步結果
 let bestReqId = 0;
 async function showBest() {
   const myReq = ++bestReqId;
   const key = selBoardKey();   // 題型、難度、運算/湊十題型、懲罰各有自己的紀錄
   const name = $("name1").value.trim();
+  const prac = selPractice();
+  $("openBoardBtn").classList.toggle("hidden", prac);
   if (!key) { $("bestLine").textContent = ""; $("boardLine").innerHTML = ""; return; }
+
+  // 🌱 練習模式：不顯示排行榜，改顯示這位玩家上次練習的速度（和自己比）
+  if (prac) {
+    const d = selDiffKey();
+    const last = readPace(name, paceKeyOf(d, variantOf(d, selOps(), selFriendsMode())));
+    $("bestLine").textContent = last && last.avg ? `🌱 ${name || "你"}上次練習：平均 ${avgText(last.avg)}` : "";
+    $("boardLine").innerHTML = "🌱 水會跟著你的速度漲，前 " + DDA_WARMUP + " 題是暖身，水不會漲<br>" +
+      "快爆的時候還有一次 💪 最後機會。練習模式的成績不列入排行榜";
+    $("boardLine").dataset.practice = "1";
+    return;
+  }
+  // 剛從練習模式切回來：先清掉練習說明，不要等排行榜載入完才換
+  if ($("boardLine").dataset.practice) {
+    $("boardLine").innerHTML = "";
+    delete $("boardLine").dataset.practice;
+  }
 
   // 先用本機快取即時顯示，避免等網路時空白
   const cached = readLocalBest(key);
@@ -2118,6 +2226,14 @@ if (localStorage.getItem("wb_penalty") === "0") {
 }
 $("penaltyRow").addEventListener("change", () => {
   localStorage.setItem("wb_penalty", selPenalty() ? "1" : "0");
+  showBest();
+});
+// 玩法開關（🏆 挑戰／🌱 練習）：還原上次設定、變更時記住
+if (localStorage.getItem("wb_practice") === "1") {
+  document.querySelector('#playRow input[value="practice"]').checked = true;
+}
+$("playRow").addEventListener("change", () => {
+  localStorage.setItem("wb_practice", selPractice() ? "1" : "0");
   showBest();
 });
 
@@ -2207,6 +2323,7 @@ function startGame() {
   curDiffKey = selDiffKey();
   diff = DIFF[curDiffKey];
   penaltyOn = selPenalty();
+  practice = selPractice();
   // 「湊十」固定練湊十、「觀察分數」看圖選分數，都不看運算選擇；四則運算至少要選一種
   if (diff.special === "friends") {
     ops = [];
@@ -2218,6 +2335,7 @@ function startGame() {
     if (ops.length === 0) { $("warnMsg").textContent = "至少要選一種運算喔！"; return; }
   }
   curBoardKey = boardKey(curDiffKey, variantOf(curDiffKey, ops, friendsMode), penaltyOn);
+  curPaceKey = paceKeyOf(curDiffKey, variantOf(curDiffKey, ops, friendsMode));
   $("warnMsg").textContent = "";
   const typed = [$("name1").value.trim(), $("name2").value.trim()];
   const names = [typed[0] || "玩家 1", typed[1] || "玩家 2"];
@@ -2228,16 +2346,24 @@ function startGame() {
   addRecentName(typed[0]);
 
   const n = mode === "duo" ? 2 : 1;
+  // 🌱 練習模式：上一局記住的速度（沒填名字就用這台裝置「沒名字」的紀錄）
+  const paceRecs = typed.slice(0, n).map(t => practice ? readPace(t, curPaceKey) : null);
+  const startPace = rec => rec
+    ? Math.min(DDA_CLAMP[1], Math.max(DDA_CLAMP[0], rec.pace * DDA_REMEMBER))
+    : DDA_PRIOR[curDiffKey];
   players = Array.from({ length: n }, (_, i) => ({
     // named：是否真的有打名字（沒打就不上傳雲端，避免「玩家 1」洗榜）
     name: names[i], named: !!typed[i], level: START_LEVEL, score: 0, answer: 0, input: "", lastQ: "",
     qStart: 0, ansTime: 0,   // 答題速度：本題出現時間、答對題目累計花的秒數
     shown: START_LEVEL,      // 畫面上的水位（平滑動畫用）
     combo: 0, maxCombo: 0,   // 目前連擊、本局最高連擊
-    golden: false, goldenIn: riRange(GOLDEN_GAP[0], GOLDEN_GAP[1]), goldenGot: 0,   // 黃金題
+    // 黃金題（練習模式：暖身一結束的那題就是黃金題，讓每個孩子都早點玩到道具）
+    golden: false, goldenIn: practice ? DDA_WARMUP : riRange(GOLDEN_GAP[0], GOLDEN_GAP[1]), goldenGot: 0,
     freezeUntil: 0, shield: false, statusTxt: "",   // 道具狀態（freezeUntil 是遊戲經過秒數）
     hopAt: -1e9, squishAt: -1e9, ouchAt: -1e9, joyUntil: 0, ouchUntil: 0,   // 動畫時間點
     toBeat: 0, beatShown: false,   // 單人：要超越的個人最佳題數
+    // 🌱 練習模式：目前速度估計（每題秒數）、上一局的紀錄、最後一搏剩幾次、最後一搏結束時間（遊戲經過秒數）
+    pace: startPace(paceRecs[i]), paceRec: paceRecs[i], saves: practice ? LAST_CHANCE_SAVES : 0, lastChanceUntil: 0,
   }));
   gameId++;
   stopCountdown();
@@ -2245,7 +2371,8 @@ function startGame() {
   stage = 0;
   setScenery(0);
   // 單人：先抓個人最佳，遊戲中超越時會跳「破紀錄啦！」（有名字且連得上雲端就用雲端的個人紀錄）
-  if (n === 1) {
+  // 練習模式不和挑戰模式的紀錄比，不抓
+  if (n === 1 && !practice) {
     const p0 = players[0];
     p0.toBeat = readLocalBest(curBoardKey).best;
     if (cloudReady && p0.named) {
@@ -2318,6 +2445,11 @@ function gameOver(popped) {
   const t = performance.now();
   players.forEach((p, i) => { p.shown = p.level; drawBalloon(i, t); });
   popped.forEach(i => explode(i));
+  // 🌱 練習模式：記住這局的速度，下一局拿來當預設值（暖身沒做完就不記，資料太少）
+  if (practice) players.forEach((p, i) => {
+    if (p.score >= DDA_WARMUP) writePace(p.named ? p.name : "", curPaceKey,
+      { pace: Math.round(p.pace * 100) / 100, avg: Math.round(p.ansTime / p.score * 100) / 100 });
+  });
   const gid = gameId;
   setTimeout(() => { if (gid === gameId) showFinal(popped); }, 900);   // 這段時間按了 ✕ 回選單就不跳結算
 }
@@ -2340,6 +2472,18 @@ async function showFinal(popped) {
       (nextGoal ? `<div class="nextGoal">再多答對 ${nextGoal - p.score} 題就能多拿一顆星！</div>` : "");
     playStars(stars);
     if (stars === 3) setTimeout(() => confetti(90), 700);
+
+    // 🌱 練習模式：不上傳、不寫排行榜紀錄，改成和自己上一局的速度比
+    if (practice) {
+      const last = p.paceRec, avg = p.score ? p.ansTime / p.score : 0;
+      $("newBestTxt").textContent =
+        !p.score || !last || !last.avg ? "🌱 練習模式：成績不列入排行榜"
+        : avg < last.avg * 0.95 ? `🌱 比上次快了！平均 ${avgText(avg)}（上次 ${avgText(last.avg)}）`
+        : `🌱 這次平均 ${avgText(avg)}（上次 ${avgText(last.avg)}）`;
+      if (p.rescued) $("overBody").querySelector(".extra").insertAdjacentHTML("beforeend", "<br>💪 最後一搏救回來了！");
+      $("overScreen").classList.add("active");
+      return;
+    }
 
     // 本局成績：答對題數 + 平均每題答對秒數（取到 0.01 秒），同分時比答題速度
     // avg 最小 0.2 秒：和 Firestore 規則的下限一致，避免成績被規則拒絕
@@ -2381,7 +2525,7 @@ async function showFinal(popped) {
       `本局時間 <b>${fmt(elapsed)}</b>` +
       `<div class="extra">🔥 最高連擊　${esc(p0.name)} <b>${p0.maxCombo}</b> ・ ${esc(p1.name)} <b>${p1.maxCombo}</b><br>` +
       `${STAGES[stage].icon} 到達第 <b>${stage + 1}</b> 關：${STAGES[stage].name}</div>`;
-    $("newBestTxt").textContent = "";
+    $("newBestTxt").textContent = practice ? "🌱 練習模式：水跟著各自的速度漲" : "";
     if (popped.length === 1) confetti(70);   // 有人獲勝就灑彩帶
   }
   $("overScreen").classList.add("active");

@@ -151,7 +151,7 @@
   }
   .ctrl { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
   .uhud {
-    display: flex; justify-content: center;
+    display: flex; justify-content: center; align-items: center; gap: 8px; flex-wrap: wrap;
     font-size: 1.05rem; font-weight: bold; color: var(--accent);
   }
   .uhud .box {
@@ -159,12 +159,14 @@
     box-shadow: 0 3px 8px rgba(0,60,120,.15);
   }
   .question {
+    position: relative;
     background: rgba(255,255,255,.95); border-radius: 18px;
     font-weight: bold; color: #234;
     text-align: center;
     box-shadow: 0 8px 24px rgba(0,60,120,.18);
     letter-spacing: 2px;
   }
+  .question.waiting .ans { display: none; }
   .question .ans {
     display: inline-block; min-width: 2.2ch; border-bottom: 4px solid var(--accent);
     color: var(--accent); min-height: 1.1em;
@@ -317,6 +319,174 @@
   }
   #boardBackBtn:active { transform: translateY(3px); }
 
+  /* ---------- 背景場景（每過一關換一次天色） ---------- */
+  #scenery { position: fixed; inset: 0; z-index: -1; pointer-events: none; overflow: hidden; }
+  .sky { position: absolute; inset: 0; opacity: 0; transition: opacity 1.8s ease; }
+  .sky.s0 { opacity: 1; background: linear-gradient(180deg, #aee7ff 0%, #d8f6ff 55%, #b8f0c8 55.5%, #8fdfa6 100%); }
+  .sky.s1 { background: linear-gradient(180deg, #5ec0ff 0%, #c2ecff 55%, #a3e89d 55.5%, #63c873 100%); }
+  .sky.s2 { background: linear-gradient(180deg, #ff8a65 0%, #ffbf80 35%, #ffe0b2 55%, #a5c88a 55.5%, #6f9e5c 100%); }
+  .sky.s3 { background: linear-gradient(180deg, #0d1b4c 0%, #2c3e80 55%, #2e5a4c 55.5%, #1b3d33 100%); }
+  .sky.s4 { background: linear-gradient(180deg, #1a0b3d 0%, #4a2a7a 55%, #3a3270 55.5%, #221c4a 100%); }
+  #sun {
+    position: absolute; left: 7%; top: 11%; width: 74px; height: 74px; border-radius: 50%;
+    background: radial-gradient(circle, #fff7b0 0%, #ffe066 55%, #ffc93c 100%);
+    box-shadow: 0 0 40px 12px rgba(255,220,90,.55);
+    transition: left 2.2s ease, top 2.2s ease, width 2s, height 2s, background 2s, box-shadow 2s, opacity 1.6s;
+  }
+  body[data-stage="1"] #sun { left: 46%; top: 5%; }
+  body[data-stage="2"] #sun {
+    left: 82%; top: 38%; width: 92px; height: 92px;
+    background: radial-gradient(circle, #fff0c0 0%, #ff9f43 60%, #ff6b3d 100%);
+    box-shadow: 0 0 60px 22px rgba(255,120,60,.5);
+  }
+  body[data-stage="3"] #sun, body[data-stage="4"] #sun { top: 62%; opacity: 0; }
+  #moon {
+    position: absolute; left: 10%; top: 9%; width: 62px; height: 62px; border-radius: 50%;
+    box-shadow: inset 14px -8px 0 0 #fff4c2; filter: drop-shadow(0 0 12px rgba(255,244,194,.7));
+    opacity: 0; transform: rotate(-20deg); transition: opacity 2s;
+  }
+  body[data-stage="3"] #moon, body[data-stage="4"] #moon { opacity: 1; }
+  #stars { position: absolute; inset: 0; opacity: 0; transition: opacity 2s; }
+  #stars i { position: absolute; border-radius: 50%; background: #fff; animation: twinkle 2.4s ease-in-out infinite alternate; }
+  body[data-stage="3"] #stars, body[data-stage="4"] #stars { opacity: 1; }
+  @keyframes twinkle { from { opacity: .25; } to { opacity: 1; } }
+  #aurora {
+    position: absolute; left: -15%; right: -15%; top: 4%; height: 34%; opacity: 0;
+    background: linear-gradient(90deg, transparent, rgba(80,255,180,.45), rgba(110,170,255,.4), rgba(255,120,220,.38), transparent);
+    filter: blur(28px); transition: opacity 2.5s;
+    animation: auroraMove 7s ease-in-out infinite alternate;
+  }
+  body[data-stage="4"] #aurora { opacity: 1; }
+  @keyframes auroraMove { from { transform: translateX(-6%) skewY(-4deg); } to { transform: translateX(6%) skewY(4deg); } }
+  .cloud {
+    position: absolute; left: 0; width: 120px; height: 40px; border-radius: 40px; background: #fff;
+    opacity: .85; animation: drift linear infinite; transition: opacity 2s;
+  }
+  .cloud::before, .cloud::after { content: ""; position: absolute; background: #fff; border-radius: 50%; }
+  .cloud::before { width: 56px; height: 56px; left: 18px; top: -28px; }
+  .cloud::after  { width: 44px; height: 44px; left: 58px; top: -18px; }
+  body[data-stage="2"] .cloud { opacity: .7; }
+  body[data-stage="3"] .cloud, body[data-stage="4"] .cloud { opacity: .12; }
+  @keyframes drift { from { transform: translateX(-220px); } to { transform: translateX(calc(100vw + 220px)); } }
+  h1 .drop { display: inline-block; animation: bob 1.6s ease-in-out infinite; }
+  h1 .drop:last-child { animation-delay: -.8s; }
+  @keyframes bob { 0%,100% { transform: translateY(0) rotate(-6deg); } 50% { transform: translateY(-7px) rotate(6deg); } }
+
+  /* ---------- 連擊、狀態、黃金題、火力全開 ---------- */
+  .uhud .combo {
+    background: linear-gradient(180deg,#ffcc80,#ffa726); color: #fff; border-radius: 12px; padding: 5px 12px;
+    box-shadow: 0 3px 8px rgba(230,120,0,.3); text-shadow: 0 1px 0 rgba(0,0,0,.2); white-space: nowrap;
+  }
+  .uhud .combo.hot { background: linear-gradient(180deg,#ff8a65,#f4511e); box-shadow: 0 0 14px 4px rgba(255,87,34,.6); }
+  .uhud .status {
+    background: rgba(255,255,255,.92); border-radius: 12px; padding: 5px 12px; color: #0277bd; white-space: nowrap;
+    box-shadow: 0 3px 8px rgba(0,60,120,.15);
+  }
+  .bump { animation: bump .3s ease-out; }
+  @keyframes bump { 40% { transform: scale(1.35); } 100% { transform: scale(1); } }
+  .question.golden {
+    background: linear-gradient(180deg,#fffbe6,#ffecb3);
+    box-shadow: 0 0 0 4px #ffca28, 0 0 26px 6px rgba(255,193,7,.75);
+  }
+  .question.golden::before {
+    content: "⭐ 黃金題 ⭐"; position: absolute; top: -11px; left: 50%; transform: translateX(-50%); z-index: 2;
+    background: linear-gradient(180deg,#ffd54f,#ffb300); color: #fff; font-size: .78rem; letter-spacing: 1px;
+    padding: 2px 12px; border-radius: 999px; white-space: nowrap; line-height: 1.5;
+    text-shadow: 0 1px 0 rgba(0,0,0,.25); box-shadow: 0 2px 6px rgba(200,140,0,.4);
+  }
+  .question.fever::after {
+    content: ""; position: absolute; inset: -5px; border-radius: 22px; border: 3px solid #ff7043;
+    pointer-events: none; animation: feverGlow .45s ease-in-out infinite alternate;
+  }
+  @keyframes feverGlow {
+    from { box-shadow: 0 0 6px 1px rgba(255,112,67,.6); opacity: .7; }
+    to   { box-shadow: 0 0 22px 6px rgba(255,152,0,.85); opacity: 1; }
+  }
+
+  /* ---------- 特效層：飄字、粒子、彩帶、水彈 ---------- */
+  #fx { position: fixed; inset: 0; pointer-events: none; z-index: 55; overflow: hidden; }
+  .ft {
+    position: absolute; transform: translate(-50%,-50%); white-space: nowrap;
+    font-weight: 900; font-size: 1.7rem; color: #43a047; animation: ftUp 1.1s ease-out both;
+    text-shadow: 2px 2px 0 #fff, -2px -2px 0 #fff, 2px -2px 0 #fff, -2px 2px 0 #fff,
+                 0 2px 0 #fff, 0 -2px 0 #fff, 2px 0 0 #fff, -2px 0 0 #fff, 0 5px 8px rgba(0,0,0,.25);
+  }
+  .ft.plus   { font-size: 2.3rem; }
+  .ft.fast   { color: #f9a825; }
+  .ft.hot    { color: #f4511e; }
+  .ft.phew   { color: #8e24aa; font-size: 1.9rem; }
+  .ft.break  { color: #78909c; font-size: 1.3rem; }
+  .ft.shield { color: #0288d1; }
+  .ft.hit    { color: #e53935; }
+  .ft.atk    { color: #1e88e5; }
+  .ft.power {
+    color: #fff; font-size: clamp(1.3rem, 3.2vw, 2.1rem); text-align: center; line-height: 1.3;
+    background: linear-gradient(180deg,#7c4dff,#536dfe); padding: 10px 22px; border-radius: 18px;
+    text-shadow: 0 2px 0 rgba(0,0,0,.25); box-shadow: 0 6px 0 #3949ab, 0 12px 30px rgba(0,0,0,.25);
+    animation: popBanner 2s ease-out both;
+  }
+  .ft.power small { display: block; font-size: .55em; font-weight: bold; opacity: .92; }
+  .ft .pwIcon { font-size: 1.3em; margin-right: 6px; vertical-align: middle; }
+  @keyframes ftUp {
+    0%   { opacity: 0; transform: translate(-50%,-30%) scale(.4); }
+    14%  { opacity: 1; transform: translate(-50%,-60%) scale(1.2); }
+    28%  { transform: translate(-50%,-70%) scale(1); }
+    100% { opacity: 0; transform: translate(-50%,-190%) scale(1); }
+  }
+  @keyframes popBanner {
+    0%   { opacity: 0; transform: translate(-50%,-50%) scale(.3) rotate(-10deg); }
+    12%  { opacity: 1; transform: translate(-50%,-50%) scale(1.15) rotate(3deg); }
+    22%  { transform: translate(-50%,-50%) scale(1) rotate(0); }
+    80%  { opacity: 1; transform: translate(-50%,-56%) scale(1); }
+    100% { opacity: 0; transform: translate(-50%,-80%) scale(.9); }
+  }
+  .pt { position: absolute; font-size: 1.4rem; animation: ptFly .8s ease-out both; }
+  @keyframes ptFly {
+    0%   { transform: translate(-50%,-50%) scale(.3); opacity: 1; }
+    100% { transform: translate(calc(-50% + var(--dx)), calc(-50% + var(--dy))) rotate(var(--rot)) scale(1); opacity: 0; }
+  }
+  .cf { position: absolute; top: -24px; width: 10px; height: 16px; border-radius: 3px; animation: cfFall var(--dur) linear both; }
+  @keyframes cfFall { 0% { transform: translate(0,0) rotate(0); } 100% { transform: translate(var(--dx), 110vh) rotate(var(--rot)); } }
+  .proj { position: absolute; font-size: 2.6rem; transform: translate(-50%,-50%) scale(.5); filter: drop-shadow(0 4px 6px rgba(0,0,0,.3)); }
+
+  /* ---------- 中央橫幅（換關、破紀錄）與倒數 ---------- */
+  #banner {
+    position: fixed; left: 50%; top: 40%; z-index: 56; pointer-events: none; opacity: 0;
+    transform: translate(-50%,-50%); text-align: center; white-space: nowrap;
+    font-size: clamp(1.8rem, 6vw, 3.2rem); font-weight: 900; color: #fff; letter-spacing: 2px; line-height: 1.25;
+    background: linear-gradient(180deg,#ffb74d,#fb8c00); padding: 12px 36px 14px; border-radius: 22px;
+    box-shadow: 0 8px 0 #e65100, 0 18px 40px rgba(0,0,0,.3); text-shadow: 0 3px 0 rgba(0,0,0,.2);
+  }
+  #banner small { display: block; font-size: .5em; letter-spacing: 1px; }
+  #banner.show { animation: popBanner 1.9s ease-out both; }
+  #countdown { position: fixed; inset: 0; z-index: 57; display: none; align-items: center; justify-content: center; pointer-events: none; }
+  #countdown.show { display: flex; }
+  #countdown span {
+    font-size: min(30vw, 38vh); font-weight: 900; color: #fff; line-height: 1;
+    text-shadow: 0 10px 0 #1577c2, 0 20px 40px rgba(0,0,0,.35); animation: cdPop .65s ease-out both;
+  }
+  #countdown span.go { font-size: min(18vw, 24vh); color: #ffeb3b; text-shadow: 0 10px 0 #f57f17, 0 20px 40px rgba(0,0,0,.35); animation-duration: .6s; }
+  @keyframes cdPop {
+    0% { transform: scale(2.2); opacity: 0; } 25% { transform: scale(.9); opacity: 1; }
+    40% { transform: scale(1); } 85% { opacity: 1; } 100% { transform: scale(.7); opacity: 0; }
+  }
+
+  /* ---------- 結束畫面：星星、連擊統計 ---------- */
+  #overCard { max-height: 94vh; overflow-y: auto; }
+  #overCard .stars { font-size: 2.8rem; letter-spacing: 8px; line-height: 1.2; }
+  #overCard .stars span { display: inline-block; }
+  #overCard .stars .on { animation: starIn .45s cubic-bezier(.3,1.6,.5,1) both; }
+  #overCard .stars .off { filter: grayscale(1); opacity: .25; }
+  @keyframes starIn { 0% { transform: scale(0) rotate(-90deg); opacity: 0; } 100% { transform: scale(1) rotate(0); opacity: 1; } }
+  #overCard .cheer { color: #e91e63; font-weight: bold; font-size: 1.2rem; line-height: 1.4; }
+  #overCard .extra { font-size: 1rem; color: #555; line-height: 1.7; }
+  #overCard .extra b { font-size: 1.1rem; color: #f4511e; }
+  #overCard .nextGoal { font-size: .95rem; color: #1577c2; line-height: 1.6; }
+
+  @media (prefers-reduced-motion: reduce) {
+    .cloud, #stars i, #aurora, h1 .drop { animation: none; }
+  }
+
   /* 手機直向（單人）：上下排列 */
   @media (max-aspect-ratio: 5/6) {
     .mode-single .unit { flex-direction: column; align-items: center; gap: 6px; }
@@ -330,13 +500,29 @@
 </head>
 <body>
 
+<!-- 背景場景：天空每一關換色（晴朗 → 大太陽 → 夕陽 → 夜晚 → 極光），雲會慢慢飄 -->
+<div id="scenery">
+  <div class="sky s0"></div><div class="sky s1"></div><div class="sky s2"></div><div class="sky s3"></div><div class="sky s4"></div>
+  <div id="stars"></div>
+  <div id="aurora"></div>
+  <div id="sun"></div>
+  <div id="moon"></div>
+  <div class="cloud" style="top:8%;  animation-duration:70s;  animation-delay:-12s"></div>
+  <div class="cloud" style="top:21%; animation-duration:95s;  animation-delay:-60s; scale:.7"></div>
+  <div class="cloud" style="top:33%; animation-duration:120s; animation-delay:-85s; scale:.5"></div>
+</div>
 <div id="dangerVignette"></div>
+<div id="fx"></div>
+<div id="banner"></div>
+<div id="countdown"></div>
 <button id="musicBtn" title="配樂開關">🎵</button>
 
 <!-- ===== 開始畫面 ===== -->
 <div id="startScreen" class="screen active">
   <h1><span class="drop">💧</span> 水球數學大挑戰 <span class="drop">💧</span></h1>
-  <p class="subtitle">頭上的水球會越來越大，撐破就輸了！每答對一題，水就會變少。<br>雙人對戰：兩人同時上場，看誰的水球先破！</p>
+  <p class="subtitle">頭上的水球會越來越大，撐破就輸了！每答對一題，水就會變少。<br>
+    🔥 連續答對有連擊加成 ・ ⭐ 黃金題送道具 ・ 每 10 題換一個新場景！<br>
+    雙人對戰：兩人同時上場，連擊還能丟水彈給對手 💦</p>
 
   <div class="optGroup">
     <div class="label">遊戲模式</div>
@@ -551,20 +737,41 @@ async function cloudLeaderboard(d, n = 5) {
 
 /* ====== 遊戲平衡設定（想調難度改這裡） ====== */
 const DIFF = {
-  //        數字範圍   乘除最大數  初始漲速%/s  加速度%/s²  答對扣水%
-  easy:   { range: 10,  mulMax: 5,  fill0: 1.6, fillRamp: 0.030, drain: 22 },
-  medium: { range: 20,  mulMax: 9,  fill0: 2.2, fillRamp: 0.045, drain: 20 },
-  hard:   { range: 100, mulMax: 12, fill0: 3.0, fillRamp: 0.060, drain: 18 },
+  //        數字範圍   乘除最大數  初始漲速%/s  加速度%/s²  答對扣水%  神速秒數
+  easy:   { range: 10,  mulMax: 5,  fill0: 1.6, fillRamp: 0.030, drain: 22, fast: 3 },
+  medium: { range: 20,  mulMax: 9,  fill0: 2.2, fillRamp: 0.045, drain: 20, fast: 3.5 },
+  hard:   { range: 100, mulMax: 12, fill0: 3.0, fillRamp: 0.060, drain: 18, fast: 5 },
   // 特殊難度：練習「湊十的好朋友」，只出 A＋?=10 與 10−A=? 兩種題型
-  friends:{ special: "friends",     fill0: 1.5, fillRamp: 0.025, drain: 24 },
+  friends:{ special: "friends",     fill0: 1.5, fillRamp: 0.025, drain: 24, fast: 2.5 },
   // 觀察分數：看圖形塗色比例選分數（四選一）。easy 不約分、hard 答案要先約分
-  fractions_easy: { special: "fractions", simplify: false, fill0: 1.6, fillRamp: 0.030, drain: 22 },
-  fractions_hard: { special: "fractions", simplify: true,  fill0: 1.8, fillRamp: 0.035, drain: 22 },
+  fractions_easy: { special: "fractions", simplify: false, fill0: 1.6, fillRamp: 0.030, drain: 22, fast: 4 },
+  fractions_hard: { special: "fractions", simplify: true,  fill0: 1.8, fillRamp: 0.035, drain: 22, fast: 5 },
 };
 const WRONG_PENALTY = 6;   // 答錯時水增加多少 (%)
 const START_LEVEL   = 25;  // 開局水量 (%)
 const DANGER_START  = 70;  // 水位超過此值 (%) 進入緊張狀態：背景變紅、音樂變快、小朋友發抖冒汗
 const ACCENT = ["#1e90d6", "#e53935"];  // 玩家 1 / 玩家 2 代表色
+
+/* ====== 好玩度設定：連擊、神速、黃金題道具、關卡場景 ====== */
+const COMBO_BONUS     = 1;       // 第 2 連擊起，每多 1 連擊，答對多扣水 %
+const COMBO_BONUS_MAX = 8;       // 連擊加成最多多扣幾 %
+const FEVER_COMBO     = 5;       // 連擊達到此數進入「🔥 火力全開」（題目框冒火、音效升級）
+const FAST_BONUS      = 4;       // 「⚡ 神速」答對額外扣水 %（幾秒內算神速：DIFF 的 fast）
+const GOLDEN_GAP      = [5, 8];  // 每答對幾題出現一次 ⭐ 黃金題（在此範圍內隨機）
+const FREEZE_SECS     = 5;       // ❄️ 冰凍水球：水停止上漲幾秒
+const BLAST_DRAIN     = 30;      // 💨 超級噴射：一口氣扣水 %
+const ATTACK_EVERY    = 3;       // 雙人：每 N 連擊自動丟一顆水彈給對手
+const ATTACK_WATER    = 8;       // 雙人：連擊水彈讓對手加水 %
+const BOMB_WATER      = 18;      // 雙人：💣 道具水彈讓對手加水 %
+const STAGE_EVERY     = 10;      // 每答對幾題換關（換背景場景）
+const STAR_GOALS      = [10, 20, 35];  // 結束畫面拿到 1~3 顆星的答對題數門檻
+const STAGES = [
+  { icon: "🌤️", name: "晴朗早晨" },
+  { icon: "☀️", name: "大太陽" },
+  { icon: "🌇", name: "夕陽西下" },
+  { icon: "🌙", name: "星星夜晚" },
+  { icon: "🌌", name: "夢幻極光" },
+];
 
 /* ====== 狀態 ====== */
 let mode = "single";
@@ -575,6 +782,8 @@ let penaltyOn = true;   // 本局是否啟用答錯懲罰（開始遊戲時從�
 let curBoardKey = "";   // 本局成績要寫入的排行榜鍵（開始遊戲時決定）
 let startTime = 0, elapsed = 0;
 let running = false, rafId = 0, lastT = 0;
+let stage = 0;    // 目前關卡（決定背景場景），由答對最多的玩家題數決定
+let gameId = 0;   // 每開一局 +1；延遲執行的動作（水彈、結算）用它判斷是否還是同一局
 
 /* ====== 音效（WebAudio 合成，無外部檔案） ====== */
 let actx = null;
@@ -583,20 +792,46 @@ function getCtx() {
   if (actx.state === "suspended") actx.resume();
   return actx;
 }
-function beep(freq, dur, type = "sine", vol = .25) {
+function beep(freq, dur, type = "sine", vol = .25, delay = 0) {
   try {
-    const ctx = getCtx();
+    const ctx = getCtx(), t0 = ctx.currentTime + delay;
     const o = ctx.createOscillator(), g = ctx.createGain();
     o.type = type; o.frequency.value = freq;
-    g.gain.setValueAtTime(vol, ctx.currentTime);
-    g.gain.exponentialRampToValueAtTime(.001, ctx.currentTime + dur);
+    g.gain.setValueAtTime(vol, t0);
+    g.gain.exponentialRampToValueAtTime(.001, t0 + dur);
     o.connect(g).connect(ctx.destination);
-    o.start(); o.stop(ctx.currentTime + dur);
+    o.start(t0); o.stop(t0 + dur);
   } catch (e) {}
 }
-const sndCorrect = () => { beep(660, .12, "sine"); setTimeout(() => beep(880, .18, "sine"), 110); };
+// 滑音（頻率從 f0 滑到 f1）：水彈飛行、潑水聲
+function sweep(f0, f1, dur, type = "sine", vol = .2, delay = 0) {
+  try {
+    const ctx = getCtx(), t0 = ctx.currentTime + delay;
+    const o = ctx.createOscillator(), g = ctx.createGain();
+    o.type = type;
+    o.frequency.setValueAtTime(f0, t0);
+    o.frequency.exponentialRampToValueAtTime(f1, t0 + dur);
+    g.gain.setValueAtTime(vol, t0);
+    g.gain.exponentialRampToValueAtTime(.001, t0 + dur);
+    o.connect(g).connect(ctx.destination);
+    o.start(t0); o.stop(t0 + dur + .02);
+  } catch (e) {}
+}
+// 答對：連擊越多音越高（最多升 12 個半音），火力全開再多一個高音
+const sndCorrect = (combo = 1) => {
+  const up = Math.pow(2, Math.min(combo - 1, 12) / 12);
+  beep(660 * up, .12); beep(880 * up, .18, "sine", .25, .11);
+  if (combo >= FEVER_COMBO) beep(1320 * up, .16, "triangle", .12, .2);
+};
 const sndWrong   = () => beep(160, .3, "sawtooth", .18);
-const sndPop     = () => { beep(90, .4, "square", .35); setTimeout(() => beep(300, .25, "sine", .2), 60); };
+const sndPop     = () => { beep(90, .4, "square", .35); beep(300, .25, "sine", .2, .06); };
+const sndPower   = () => [523, 659, 784, 1047, 1319].forEach((f, k) => beep(f, .18, "triangle", .2, k * .07));
+const sndStage   = () => [392, 523, 659, 784, 1047].forEach((f, k) => beep(f, k === 4 ? .5 : .16, "triangle", .22, k * .11));
+const sndRecord  = () => [523, 659, 784, 659, 784, 1047].forEach((f, k) => beep(f, k === 5 ? .55 : .14, "triangle", .22, k * .1));
+const sndCount   = go => go ? (beep(784, .3, "triangle", .25), beep(1047, .45, "triangle", .2, .08)) : beep(523, .15, "triangle", .25);
+const sndShield  = () => { beep(1200, .1, "sine", .15); beep(1600, .2, "sine", .12, .07); };
+const sndWhoosh  = () => sweep(1200, 300, .4, "sawtooth", .05);
+const sndSplash  = () => { sweep(600, 90, .3, "sine", .28); beep(140, .25, "triangle", .15, .05); };
 
 /* ====== 背景配樂（WebAudio 合成的輕快小曲，8 小節循環） ====== */
 // 音名轉頻率（A4 = 440Hz）
@@ -874,6 +1109,10 @@ function stageSVG(i, name) {
         <stop offset="0%" stop-color="#7fd4ff"/>
         <stop offset="100%" stop-color="#1e90d6"/>
       </radialGradient>
+      <linearGradient id="iceGrad_${i}" x1="0" y1="0" x2="1" y2="1">
+        <stop offset="0%" stop-color="#f0fcff"/>
+        <stop offset="100%" stop-color="#8fd6f5"/>
+      </linearGradient>
     </defs>
 
     <!-- 地面陰影 -->
@@ -920,6 +1159,13 @@ function stageSVG(i, name) {
         <path d="M167 329 L191 335 M233 329 L209 335" stroke="#3a2e2e" stroke-width="3.5" stroke-linecap="round"/>
         <ellipse cx="200" cy="368" rx="8" ry="10" fill="#3a2e2e"/>
       </g>
+      <!-- 答對開心臉（瞇眼大笑） -->
+      <g id="faceJoy_${i}" style="display:none">
+        <path d="M175 346 Q183 335 191 346" stroke="#3a2e2e" stroke-width="4.5" fill="none" stroke-linecap="round"/>
+        <path d="M209 346 Q217 335 225 346" stroke="#3a2e2e" stroke-width="4.5" fill="none" stroke-linecap="round"/>
+        <path d="M184 360 Q200 386 216 360 Z" fill="#3a2e2e"/>
+        <path d="M191 371 Q200 380 209 371 Q200 367 191 371 Z" fill="#ff8a80"/>
+      </g>
       <!-- 噴水濕臉 -->
       <g id="faceSoaked_${i}" style="display:none">
         <path d="M175 340 L191 351 M191 340 L175 351" stroke="#3a2e2e" stroke-width="4" stroke-linecap="round"/>
@@ -947,8 +1193,16 @@ function stageSVG(i, name) {
           <path id="waveP_${i}" d="" fill="#5fc4f0" opacity=".85"/>
         </g>
         <ellipse cx="150" cy="95" rx="26" ry="40" fill="rgba(255,255,255,.55)" transform="rotate(-25 150 95)"/>
+        <!-- ❄️ 冰凍時的雪花 -->
+        <g id="frost_${i}" style="display:none" font-size="36" text-anchor="middle" fill="#fff" stroke="#5bb8e8" stroke-width="1.5">
+          <text x="125" y="98">❄</text><text x="284" y="122">❄</text><text x="112" y="218">❄</text>
+          <text x="290" y="238">❄</text><text x="200" y="72">❄</text>
+        </g>
       </g>
     </g>
+
+    <!-- 答對時從水球噴出的水滴 -->
+    <g id="spray_${i}"></g>
 
     <!-- 爆破水花 -->
     <g id="splash_${i}" style="display:none"></g>
@@ -974,17 +1228,22 @@ const FRAC_KEY_HINTS = [
   "⌨ 右邊玩家：九宮格 <b>1-4</b> 選答案",
 ];
 function unitHTML(i, name) {
+  // 上方狀態列：答對數、連擊（2 連擊以上才出現）、道具狀態（❄️ 冰凍倒數、🛡️ 護盾）
+  const hud = `
+      <div class="uhud">
+        <div class="box">✅ 答對：<span id="scoreTxt_${i}">0</span></div>
+        <div class="combo hidden" id="combo_${i}"></div>
+        <div class="status hidden" id="status_${i}"></div>
+      </div>`;
   // 觀察分數：題目區換成「圖形 + 四個分數選項」；其他題型維持算式 + 數字鍵盤
-  const ctrl = diff.special === "fractions" ? `
-      <div class="uhud"><div class="box">✅ 答對：<span id="scoreTxt_${i}">0</span></div></div>
-      <div class="question fracQ" id="question_${i}">
+  const ctrl = diff.special === "fractions" ? `${hud}
+      <div class="question fracQ waiting" id="question_${i}">
         <div class="fracPrompt">${diff.simplify ? "塗色部分是多少？（記得約分）" : "塗色部分佔全部的幾分之幾？"}</div>
         <div class="shapeBox" id="shape_${i}"></div>
       </div>
       <div class="fracPad" data-player="${i}" id="fracPad_${i}"></div>
-      <div class="keyHint">${FRAC_KEY_HINTS[i]}</div>` : `
-      <div class="uhud"><div class="box">✅ 答對：<span id="scoreTxt_${i}">0</span></div></div>
-      <div class="question" id="question_${i}"><span id="qPre_${i}"></span> <span class="ans" id="ansTxt_${i}">&nbsp;</span> <span id="qPost_${i}"></span></div>
+      <div class="keyHint">${FRAC_KEY_HINTS[i]}</div>` : `${hud}
+      <div class="question waiting" id="question_${i}"><span id="qPre_${i}">準備好了嗎？</span> <span class="ans" id="ansTxt_${i}">&nbsp;</span> <span id="qPost_${i}"></span></div>
       <div class="pad" data-player="${i}">${PAD_BTNS}</div>
       <div class="keyHint">${KEY_HINTS[i]}</div>`;
   return `
@@ -1028,6 +1287,9 @@ function makeQuestion(d) {
   return { pre, post, answer };
 }
 function genQuestion(i) {
+  const qEl = $("question_" + i);
+  qEl.classList.remove("waiting");
+  qEl.classList.toggle("golden", !!players[i].golden);   // ⭐ 黃金題：金色外框，答對送道具
   if (diff.special === "fractions") { genFracQuestion(i); return; }
   const p = players[i];
   let q, tries = 0;
@@ -1210,62 +1472,387 @@ function chooseFrac(i, idx) {
   q.classList.remove("correct", "wrong");
   void q.offsetWidth; // 重新觸發動畫
   if (sameFrac(o, p.fracAnswer)) {
-    p.score++;
-    p.ansTime += (performance.now() - p.qStart) / 1000;
-    $("scoreTxt_" + i).textContent = p.score;
-    p.level = Math.max(3, p.level - diff.drain);
     q.classList.add("correct");
-    sndCorrect();
-    genFracQuestion(i);
+    onCorrect(i);
   } else {
-    if (penaltyOn) p.level = Math.min(100, p.level + WRONG_PENALTY);
     q.classList.add("wrong");
-    sndWrong();
+    onWrong(i);
     $("fracPad_" + i).children[idx].classList.add("bad");  // 選錯的變紅，同一題繼續選
   }
 }
 
+/* ====== 答對 / 答錯的共同處理（四則運算、湊十、分數都走這裡） ====== */
+function onCorrect(i) {
+  const p = players[i], now = performance.now();
+  const q = $("question_" + i);
+  const secs = (now - p.qStart) / 1000;
+  const before = p.level;
+  const fast = secs <= diff.fast;
+  const wasGolden = p.golden;
+  p.score++;
+  p.ansTime += secs;
+  p.combo++;
+  p.maxCombo = Math.max(p.maxCombo, p.combo);
+  // 扣水 = 基本 + 連擊加成 + 神速加成
+  const bonus = Math.min((p.combo - 1) * COMBO_BONUS, COMBO_BONUS_MAX) + (fast ? FAST_BONUS : 0);
+  p.level = Math.max(3, p.level - diff.drain - bonus);
+  p.hopAt = p.squishAt = now;
+  p.joyUntil = now + 650;
+  $("scoreTxt_" + i).textContent = p.score;
+  bump($("scoreTxt_" + i).parentElement);
+  renderCombo(i, true);
+  sndCorrect(p.combo);
+
+  // 飄字：+1、神速、連擊里程碑、好險（從快爆的邊緣救回來）
+  floatText(q, "+1", "plus", { fy: 0 });
+  let dy = -44;
+  if (fast) { floatText(q, "⚡ 神速！", "fast", { fy: 0, dy, delay: 90 }); dy -= 40; }
+  if (p.combo === FEVER_COMBO) { floatText(q, `🔥 ${p.combo} 連擊！火力全開`, "hot", { fy: 0, dy, delay: 180 }); dy -= 40; }
+  else if (p.combo > FEVER_COMBO && p.combo % 5 === 0) { floatText(q, `🔥 ${p.combo} 連擊！`, "hot", { fy: 0, dy, delay: 180 }); dy -= 40; }
+  if (before >= 88) floatText($("kidSvg_" + i), "😅 好險！", "phew", { fy: 0.12, delay: 120 });
+  burst(q, wasGolden ? ["⭐", "✨", "🌟"] : ["✨", "⭐", "💧"], wasGolden ? 16 : 8);
+  sprayDrops(i, 8 + Math.min(p.combo, 10));
+
+  // ⭐ 黃金題：答對就送一個道具；一般題倒數到 0 → 下一題變黃金題
+  if (wasGolden) {
+    p.golden = false;
+    p.goldenGot++;
+    p.goldenIn = riRange(GOLDEN_GAP[0], GOLDEN_GAP[1]);
+    grantPower(i);
+  } else if (--p.goldenIn <= 0) {
+    p.golden = true;
+  }
+  // 雙人：每 N 連擊自動丟水彈給對手
+  if (mode === "duo" && p.combo % ATTACK_EVERY === 0) {
+    floatText(q, "💦 攻擊！", "atk", { fy: 0, dy, delay: 250 });
+    launchWater(i, ATTACK_WATER, "💦");
+  }
+  checkMilestones(i);
+  genQuestion(i);
+}
+function onWrong(i) {
+  const p = players[i], now = performance.now();
+  const q = $("question_" + i);
+  p.ouchAt = now;
+  p.ouchUntil = now + 550;
+  if (p.shield) {   // 🛡️ 護盾：這次答錯不加水、不斷連擊
+    p.shield = false;
+    floatText(q, "🛡️ 護盾保護！", "shield", { fy: 0 });
+    sndShield();
+    return;
+  }
+  if (penaltyOn) p.level = Math.min(100, p.level + WRONG_PENALTY);
+  if (p.combo >= 3) floatText(q, "💔 連擊中斷", "break", { fy: 0 });
+  p.combo = 0;
+  renderCombo(i);
+  sndWrong();
+}
+function renderCombo(i, pop) {
+  const p = players[i], el = $("combo_" + i);
+  el.textContent = `🔥 ${p.combo} 連擊`;
+  el.classList.toggle("hidden", p.combo < 2);
+  el.classList.toggle("hot", p.combo >= FEVER_COMBO);
+  if (pop && p.combo >= 2) bump(el);
+  $("question_" + i).classList.toggle("fever", p.combo >= FEVER_COMBO);
+}
+// 道具狀態（❄️ 冰凍剩幾秒、🛡️ 護盾），每個畫格呼叫，內容有變才更新 DOM
+function updateStatus(i) {
+  const p = players[i];
+  const left = p.freezeUntil - elapsed;
+  const parts = [];
+  if (left > 0) parts.push(`❄️ ${Math.ceil(left)}`);
+  if (p.shield) parts.push("🛡️");
+  const txt = parts.join(" ");
+  if (txt === p.statusTxt) return;
+  p.statusTxt = txt;
+  const el = $("status_" + i);
+  el.textContent = txt;
+  el.classList.toggle("hidden", !txt);
+}
+
+/* ====== ⭐ 黃金題道具 ====== */
+const POWERS = {
+  freeze: { icon: "❄️", name: "冰凍水球" },
+  blast:  { icon: "💨", name: "超級噴射" },
+  shield: { icon: "🛡️", name: "防護罩" },
+  bomb:   { icon: "💣", name: "水彈攻擊" },   // 只在雙人模式出現
+};
+function grantPower(i) {
+  const p = players[i];
+  const pool = (mode === "duo" ? ["freeze", "blast", "shield", "bomb"] : ["freeze", "blast", "shield"])
+    .filter(k => !(k === "shield" && p.shield));   // 已經有護盾就不再抽到護盾
+  const k = pickOne(pool), pw = POWERS[k];
+  let desc = "";
+  if (k === "freeze") {
+    p.freezeUntil = Math.max(p.freezeUntil, elapsed) + FREEZE_SECS;
+    desc = `水停止上漲 ${FREEZE_SECS} 秒`;
+  } else if (k === "blast") {
+    p.level = Math.max(3, p.level - BLAST_DRAIN);
+    sprayDrops(i, 30, 1.5);
+    desc = "水一口氣少一大截";
+  } else if (k === "shield") {
+    p.shield = true;
+    desc = (penaltyOn ? "下次答錯不加水、不斷連擊" : "下次答錯不會斷連擊") + (mode === "duo" ? "，還能擋水彈" : "");
+  } else {
+    launchWater(i, BOMB_WATER, "💣");
+    desc = "對手的水球變大了！";
+  }
+  sndPower();
+  floatText($("kidSvg_" + i), `<span class="pwIcon">${pw.icon}</span>${pw.name}！<small>${desc}</small>`,
+    "power", { fy: 0.3, delay: 150 });
+}
+
+/* ====== 雙人：丟水彈給對手 ====== */
+function launchWater(from, amount, icon) {
+  const to = 1 - from, gid = gameId;
+  const src = $("question_" + from), dst = $("kidSvg_" + to);
+  if (!src || !dst) return;
+  const [x0, y0] = centerOf(src);
+  const [x1, y1] = centerOf(dst, 0.27);   // 水球中心大約在 SVG 高度 27% 的位置
+  const el = document.createElement("div");
+  el.className = "proj";
+  el.textContent = icon;
+  el.style.left = x0 + "px";
+  el.style.top = y0 + "px";
+  fx.appendChild(el);
+  sndWhoosh();
+  const dx = x1 - x0, dy = y1 - y0;
+  const anim = el.animate([
+    { transform: "translate(-50%,-50%) translate(0px,0px) scale(.5) rotate(0deg)" },
+    { transform: `translate(-50%,-50%) translate(${dx / 2}px,${dy / 2 - 140}px) scale(1.5) rotate(180deg)`, offset: 0.5 },
+    { transform: `translate(-50%,-50%) translate(${dx}px,${dy}px) scale(1) rotate(360deg)` },
+  ], { duration: 700, easing: "ease-in-out" });
+  anim.onfinish = () => {
+    el.remove();
+    if (!running || gid !== gameId) return;
+    const t = players[to];
+    if (t.shield) {
+      t.shield = false;
+      floatText(dst, "🛡️ 擋住了！", "shield", { fy: 0.2 });
+      sndShield();
+      return;
+    }
+    t.level = Math.min(100, t.level + amount);
+    t.ouchAt = performance.now();
+    t.ouchUntil = t.ouchAt + 600;
+    t.squishAt = t.ouchAt;
+    floatText(dst, `${icon} 被打中了！`, "hit", { fy: 0.2 });
+    sndSplash();
+  };
+}
+
+/* ====== 里程碑：破個人紀錄、換關 ====== */
+function checkMilestones(i) {
+  const p = players[i];
+  let delay = 0;
+  // 單人：超越自己之前的最佳紀錄（只提示一次）
+  if (mode === "single" && !p.beatShown && p.toBeat > 0 && p.score > p.toBeat) {
+    p.beatShown = true;
+    showBanner(`🎉 破紀錄啦！<small>超越之前的 ${p.toBeat} 題</small>`);
+    confetti(70);
+    sndRecord();
+    delay = 1500;   // 同時換關的話，換關橫幅晚一點再出來
+  }
+  // 換關：依答對最多的玩家題數決定（雙人共用同一個背景）
+  const top = Math.max(...players.map(x => x.score));
+  const s = Math.min(STAGES.length - 1, Math.floor(top / STAGE_EVERY));
+  let msg = null;
+  if (s > stage) {
+    stage = s;
+    setScenery(s);
+    msg = `${STAGES[s].icon} 第 ${s + 1} 關<small>${STAGES[s].name}</small>`;
+  } else if (mode === "single" && p.score % STAGE_EVERY === 0 && p.score >= STAGES.length * STAGE_EVERY) {
+    msg = `🎊 ${p.score} 題！<small>太強了，繼續衝！</small>`;   // 最後一關之後，每 10 題慶祝一次
+  }
+  if (msg) {
+    const gid = gameId;
+    setTimeout(() => {
+      if (gid !== gameId || !running) return;
+      showBanner(msg);
+      sndStage();
+    }, delay);
+  }
+}
+function setScenery(s) {
+  document.body.dataset.stage = s;
+  document.querySelectorAll("#scenery .sky").forEach((el, k) => { el.style.opacity = k <= s ? 1 : 0; });
+}
+// 夜空的星星（只產生一次）
+$("stars").innerHTML = Array.from({ length: 70 }, () => {
+  const sz = (1 + Math.random() * 2.2).toFixed(1);
+  return `<i style="left:${(Math.random() * 100).toFixed(1)}%;top:${(Math.random() * 53).toFixed(1)}%;` +
+         `width:${sz}px;height:${sz}px;animation-delay:${(-Math.random() * 2.4).toFixed(2)}s"></i>`;
+}).join("");
+setScenery(0);
+
+/* ====== 特效：飄字、粒子、彩帶、橫幅 ====== */
+const fx = $("fx");
+function centerOf(el, fy = 0.5) {
+  const r = el.getBoundingClientRect();
+  return [r.left + r.width / 2, r.top + r.height * fy];
+}
+function bump(el) {
+  el.classList.remove("bump");
+  void el.offsetWidth;
+  el.classList.add("bump");
+}
+// 在元素上方飄出一段字。opts: fy = 起點在元素高度的比例（0 = 頂端），dy = 額外上移，delay = 延遲毫秒
+function floatText(el, html, cls = "", opts = {}) {
+  if (!el) return;
+  const [x, y] = centerOf(el, opts.fy ?? 0.5);
+  const d = document.createElement("div");
+  d.className = "ft " + cls;
+  d.innerHTML = html;
+  d.style.left = x + "px";
+  d.style.top = (y + (opts.dy || 0)) + "px";
+  if (opts.delay) d.style.animationDelay = opts.delay + "ms";
+  fx.appendChild(d);
+  d.addEventListener("animationend", () => d.remove());
+}
+// 從元素中心往四周噴出小圖示
+function burst(el, chars, n = 10, spread = 110) {
+  const [x, y] = centerOf(el);
+  for (let k = 0; k < n; k++) {
+    const d = document.createElement("div");
+    d.className = "pt";
+    d.textContent = chars[k % chars.length];
+    const ang = Math.random() * Math.PI * 2, r = spread * (0.5 + Math.random() * 0.7);
+    d.style.left = x + "px";
+    d.style.top = y + "px";
+    d.style.setProperty("--dx", (Math.cos(ang) * r).toFixed(0) + "px");
+    d.style.setProperty("--dy", (Math.sin(ang) * r - 20).toFixed(0) + "px");
+    d.style.setProperty("--rot", (Math.random() * 360 - 180).toFixed(0) + "deg");
+    fx.appendChild(d);
+    d.addEventListener("animationend", () => d.remove());
+  }
+}
+// 從畫面上方灑彩帶
+function confetti(n = 80) {
+  const colors = ["#ff5252", "#ffb300", "#66bb6a", "#29b6f6", "#ab47bc", "#ff7043", "#ffee58"];
+  for (let k = 0; k < n; k++) {
+    const d = document.createElement("div");
+    d.className = "cf";
+    d.style.left = (Math.random() * 100).toFixed(1) + "vw";
+    d.style.background = colors[k % colors.length];
+    d.style.setProperty("--dx", ((Math.random() - 0.5) * 220).toFixed(0) + "px");
+    d.style.setProperty("--rot", (Math.random() * 900 - 450).toFixed(0) + "deg");
+    d.style.setProperty("--dur", (2 + Math.random() * 1.6).toFixed(2) + "s");
+    d.style.animationDelay = (Math.random() * 0.5).toFixed(2) + "s";
+    fx.appendChild(d);
+    d.addEventListener("animationend", () => d.remove());
+  }
+}
+function showBanner(html) {
+  const b = $("banner");
+  b.innerHTML = html;
+  b.classList.remove("show");
+  void b.offsetWidth;
+  b.classList.add("show");
+}
+function clearFx() {
+  fx.innerHTML = "";
+  $("banner").classList.remove("show");
+}
+// 答對時從水球頂端噴出水滴（SVG 座標）
+const SVGNS = "http://www.w3.org/2000/svg";
+function sprayDrops(i, n = 10, power = 1) {
+  const g = $("spray_" + i);
+  if (!g) return;
+  const s = 0.55 + (players[i].shown / 100) * 0.63;
+  const top = 160 - 128 * s;   // 水球頂端大約位置
+  const drops = [];
+  for (let k = 0; k < n; k++) {
+    const c = document.createElementNS(SVGNS, "circle");
+    c.setAttribute("r", (3 + Math.random() * 5).toFixed(1));
+    c.setAttribute("fill", k % 3 ? "#4fc3f7" : "#81d4fa");
+    g.appendChild(c);
+    drops.push({
+      c, x: 200 + (Math.random() - 0.5) * 40 * s, y: top + 6,
+      vx: (Math.random() - 0.5) * 7 * power, vy: -(4 + Math.random() * 5) * power,
+    });
+  }
+  let f = 0;
+  (function anim() {
+    f++;
+    for (const d of drops) {
+      d.x += d.vx; d.y += d.vy; d.vy += 0.38;
+      d.c.setAttribute("cx", d.x.toFixed(1));
+      d.c.setAttribute("cy", d.y.toFixed(1));
+      d.c.setAttribute("opacity", Math.max(0, 1 - f / 42).toFixed(2));
+    }
+    if (f < 42) requestAnimationFrame(anim);
+    else drops.forEach(d => d.c.remove());
+  })();
+}
+
 /* ====== 水球繪製 ====== */
 function drawBalloon(i, t) {
-  const level = players[i].level;
+  const p = players[i];
+  const level = p.shown;   // 畫面上的水位（平滑追上實際水位，答對時水會「咻」地降下去）
+  const frozen = p.freezeUntil > elapsed;
   // 縮放：水量 0% → 0.55 倍，100% → 1.18 倍
   const s = 0.55 + (level / 100) * 0.63;
   // 進入緊張狀態後的程度 0~1
   const danger = level > DANGER_START ? (level - DANGER_START) / (100 - DANGER_START) : 0;
-  const jx = danger * Math.sin(t / 38 + i * 7) * 4;
-  const jy = danger * Math.cos(t / 31 + i * 7) * 3;
+  // 答對：水球 Q 彈一下；被打中/答錯：左右晃；答對時小朋友跳一下（水球跟著）
+  const sk = (t - p.squishAt) / 550;
+  const wob = sk >= 0 && sk < 1 ? Math.sin(sk * Math.PI * 4) * 0.08 * (1 - sk) : 0;
+  const ok = (t - p.ouchAt) / 400;
+  const shake = ok >= 0 && ok < 1 ? Math.sin(ok * Math.PI * 6) * 8 * (1 - ok) : 0;
+  const hk = (t - p.hopAt) / 380;
+  const hop = hk >= 0 && hk < 1 ? -Math.sin(hk * Math.PI) * 18 : 0;
+  const jx = danger * Math.sin(t / 38 + i * 7) * 4 + shake;
+  const jy = danger * Math.cos(t / 31 + i * 7) * 3 + hop;
   $("balloonScale_" + i).setAttribute("transform",
-    `translate(${200 + jx} ${160 + jy}) scale(${s}) translate(-200 -160)`);
+    `translate(${(200 + jx).toFixed(2)} ${(160 + jy).toFixed(2)}) scale(${(s * (1 + wob)).toFixed(4)} ${(s * (1 - wob)).toFixed(4)}) translate(-200 -160)`);
 
   // 水位（balloon 內 y: 30(滿) ~ 285(空)）
   const topY = 285 - (level / 100) * 255;
   $("waterRect_" + i).setAttribute("y", topY);
-  // 波浪
-  const amp = 5 + danger * 6;
+  // 波浪（冰凍時水面結冰不動）
+  const amp = frozen ? 0 : 5 + danger * 6;
   const ph = t / 300 + i * 3;
   let dPath = `M85 ${topY}`;
   for (let x = 85; x <= 315; x += 10) {
-    dPath += ` L${x} ${topY + Math.sin(x / 22 + ph) * amp}`;
+    dPath += ` L${x} ${(topY + Math.sin(x / 22 + ph) * amp).toFixed(1)}`;
   }
   dPath += ` L315 ${topY + 30} L85 ${topY + 30} Z`;
   $("waveP_" + i).setAttribute("d", dPath);
 
-  // 球皮快爆變紅
-  $("skin_" + i).setAttribute("fill",
-    danger > 0 ? `rgb(${207 + danger * 48},${238 - danger * 90},${255 - danger * 100})` : "#cfeeff");
+  // 冰凍外觀：水變冰、外框變淺藍、雪花閃爍（最後 1 秒快速閃，提醒快解凍了）
+  if (frozen !== p.frozenDrawn) {
+    p.frozenDrawn = frozen;
+    $("waterRect_" + i).setAttribute("fill", frozen ? `url(#iceGrad_${i})` : `url(#waterGrad_${i})`);
+    $("waveP_" + i).setAttribute("fill", frozen ? "#d8f4ff" : "#5fc4f0");
+    $("skin_" + i).setAttribute("stroke", frozen ? "#6cc3ee" : "#0d6eb8");
+    $("frost_" + i).style.display = frozen ? "" : "none";
+  }
+  if (frozen) {
+    const left = p.freezeUntil - elapsed;
+    $("frost_" + i).setAttribute("opacity", left < 1 && Math.sin(t / 60) < 0 ? 0.3 : 1);
+  }
 
-  // 表情
-  $("faceHappy_" + i).style.display   = level <= DANGER_START ? "" : "none";
-  $("faceWorried_" + i).style.display = level > DANGER_START ? "" : "none";
+  // 球皮快爆變紅（冰凍時是冰藍色）
+  $("skin_" + i).setAttribute("fill", frozen ? "#eefaff"
+    : danger > 0 ? `rgb(${207 + danger * 48},${238 - danger * 90},${255 - danger * 100})` : "#cfeeff");
 
-  // 小朋友動作：平常輕鬆微擺，緊張時整個身體發抖
+  // 表情：剛答對 → 大笑；剛答錯/被打中或危險 → 緊張；其他 → 開心（水球破了之後不再改）
+  if (!p.popped) {
+    const face = t < p.joyUntil ? "Joy" : (t < p.ouchUntil || level > DANGER_START) ? "Worried" : "Happy";
+    if (face !== p.face) {
+      p.face = face;
+      for (const f of ["Happy", "Worried", "Joy"]) $("face" + f + "_" + i).style.display = f === face ? "" : "none";
+    }
+  }
+
+  // 小朋友動作：平常輕鬆微擺，緊張時整個身體發抖，答對時跳一下
   const kb = $("kidBody_" + i);
   if (danger > 0) {
     const tx = Math.sin(t / 45 + i * 3) * danger * 4 + Math.sin(t / 23) * danger * 2;
-    const ty = Math.cos(t / 40 + i) * danger * 2;
+    const ty = Math.cos(t / 40 + i) * danger * 2 + hop;
     kb.setAttribute("transform", `translate(${tx.toFixed(2)} ${ty.toFixed(2)})`);
   } else {
-    const sway = Math.sin(t / 650 + i) * 2.5;
+    const sway = Math.sin(t / 650 + i) * 2.5 + hop;
     kb.setAttribute("transform", `translate(0 ${sway.toFixed(2)})`);
   }
 
@@ -1291,9 +1878,11 @@ function drawBalloon(i, t) {
 /* ====== 爆破動畫 ====== */
 function explode(i) {
   sndPop();
+  players[i].popped = true;
   $("balloonG_" + i).style.display = "none";
   $("faceHappy_" + i).style.display = "none";
   $("faceWorried_" + i).style.display = "none";
+  $("faceJoy_" + i).style.display = "none";
   $("faceSoaked_" + i).style.display = "";
   const g = $("splash_" + i);
   g.style.display = "";
@@ -1330,8 +1919,11 @@ function loop(t) {
   elapsed = (performance.now() - startTime) / 1000;
 
   const rate = diff.fill0 + diff.fillRamp * elapsed;  // 越久漲越快
-  for (const p of players) p.level = Math.min(100, p.level + rate * dt);
-  players.forEach((p, i) => drawBalloon(i, t));
+  for (const p of players) {
+    if (p.freezeUntil <= elapsed) p.level = Math.min(100, p.level + rate * dt);   // ❄️ 冰凍中不漲水
+    p.shown += (p.level - p.shown) * Math.min(1, dt * 12);   // 畫面水位平滑追上實際水位
+  }
+  players.forEach((p, i) => { drawBalloon(i, t); updateStatus(i); });
   $("timeTxt").textContent = fmt(elapsed);
 
   // 根據最危險玩家的水位動態加速音樂、控制紅色暈影
@@ -1356,17 +1948,11 @@ function submit(i) {
   q.classList.remove("correct", "wrong");
   void q.offsetWidth; // 重新觸發動畫
   if (parseInt(p.input, 10) === p.answer) {
-    p.score++;
-    p.ansTime += (performance.now() - p.qStart) / 1000;
-    $("scoreTxt_" + i).textContent = p.score;
-    p.level = Math.max(3, p.level - diff.drain);
     q.classList.add("correct");
-    sndCorrect();
-    genQuestion(i);
+    onCorrect(i);
   } else {
-    if (penaltyOn) p.level = Math.min(100, p.level + WRONG_PENALTY);
     q.classList.add("wrong");
-    sndWrong();
+    onWrong(i);
     p.input = "";
     renderInput(i);
   }
@@ -1646,7 +2232,26 @@ function startGame() {
     // named：是否真的有打名字（沒打就不上傳雲端，避免「玩家 1」洗榜）
     name: names[i], named: !!typed[i], level: START_LEVEL, score: 0, answer: 0, input: "", lastQ: "",
     qStart: 0, ansTime: 0,   // 答題速度：本題出現時間、答對題目累計花的秒數
+    shown: START_LEVEL,      // 畫面上的水位（平滑動畫用）
+    combo: 0, maxCombo: 0,   // 目前連擊、本局最高連擊
+    golden: false, goldenIn: riRange(GOLDEN_GAP[0], GOLDEN_GAP[1]), goldenGot: 0,   // 黃金題
+    freezeUntil: 0, shield: false, statusTxt: "",   // 道具狀態（freezeUntil 是遊戲經過秒數）
+    hopAt: -1e9, squishAt: -1e9, ouchAt: -1e9, joyUntil: 0, ouchUntil: 0,   // 動畫時間點
+    toBeat: 0, beatShown: false,   // 單人：要超越的個人最佳題數
   }));
+  gameId++;
+  stopCountdown();
+  clearFx();
+  stage = 0;
+  setScenery(0);
+  // 單人：先抓個人最佳，遊戲中超越時會跳「破紀錄啦！」（有名字且連得上雲端就用雲端的個人紀錄）
+  if (n === 1) {
+    const p0 = players[0];
+    p0.toBeat = readLocalBest(curBoardKey).best;
+    if (cloudReady && p0.named) {
+      cloudGetBest(p0.name, curBoardKey).then(r => { if (r && players[0] === p0) p0.toBeat = r.best; });
+    }
+  }
 
   // 建立舞台
   $("units").innerHTML = players.map((p, i) => unitHTML(i, p.name)).join("");
@@ -1664,11 +2269,45 @@ function startGame() {
   $("overScreen").classList.remove("active");
   $("gameScreen").classList.add("active");
 
-  players.forEach((_, i) => genQuestion(i));
+  running = false;
   elapsed = 0; lastT = 0;
-  startTime = performance.now();
-  running = true;
-  rafId = requestAnimationFrame(loop);
+  const t0 = performance.now();
+  players.forEach((_, i) => drawBalloon(i, t0));
+  // 3、2、1、開始！倒數完才出題、開始漲水（答題計時也從這時候開始）
+  countdown(() => {
+    players.forEach((_, i) => genQuestion(i));
+    elapsed = 0; lastT = 0;
+    startTime = performance.now();
+    running = true;
+    cancelAnimationFrame(rafId);
+    rafId = requestAnimationFrame(loop);
+  });
+}
+
+/* ====== 開局倒數 ====== */
+let cdToken = 0;
+function countdown(done) {
+  const tok = ++cdToken, box = $("countdown");
+  let k = 3;
+  box.classList.add("show");
+  (function step() {
+    if (tok !== cdToken) return;
+    if (k > 0) {
+      box.innerHTML = `<span>${k}</span>`;
+      sndCount(false);
+      k--;
+      setTimeout(step, 650);
+    } else {
+      box.innerHTML = `<span class="go">開始！</span>`;
+      sndCount(true);
+      setTimeout(() => { if (tok === cdToken) box.classList.remove("show"); }, 600);
+      done();
+    }
+  })();
+}
+function stopCountdown() {
+  cdToken++;
+  $("countdown").classList.remove("show");
 }
 
 function gameOver(popped) {
@@ -1677,19 +2316,30 @@ function gameOver(popped) {
   music.setTrack("menu");  // 結束後切回輕柔選單曲
   $("dangerVignette").style.opacity = 0;
   const t = performance.now();
-  players.forEach((_, i) => drawBalloon(i, t));
+  players.forEach((p, i) => { p.shown = p.level; drawBalloon(i, t); });
   popped.forEach(i => explode(i));
-  setTimeout(() => showFinal(popped), 900);
+  const gid = gameId;
+  setTimeout(() => { if (gid === gameId) showFinal(popped); }, 900);   // 這段時間按了 ✕ 回選單就不跳結算
 }
 
 async function showFinal(popped) {
   if (mode === "single") {
     const p = players[0];
     const cloudKey = curBoardKey;   // 開始遊戲時決定（不受選單後續變動影響）
+    // 星星評分：答對題數達到 STAR_GOALS 的門檻各得一顆
+    const stars = STAR_GOALS.filter(g => p.score >= g).length;
+    const nextGoal = STAR_GOALS.find(g => p.score < g);
     $("overTitle").textContent = "💥 水球破掉啦！";
     $("overBody").innerHTML =
+      starsHTML(stars) +
+      `<div class="cheer">${["加油，再試一次！💪", "不錯喔！👍", "好厲害！🎉", "數學小天才！🌟"][stars]}</div>` +
       `${esc(p.name)} 答對：<b>${p.score}</b> 題<br>撐了：<b>${fmt(elapsed)}</b>` +
-      (p.score ? `<br>答題速度：平均 <b>${avgText(p.ansTime / p.score)}</b>` : "");
+      (p.score ? `<br>答題速度：平均 <b>${avgText(p.ansTime / p.score)}</b>` : "") +
+      `<div class="extra">🔥 最高連擊 <b>${p.maxCombo}</b> ・ ⭐ 黃金題 <b>${p.goldenGot}</b> 個<br>` +
+      `${STAGES[stage].icon} 到達第 <b>${stage + 1}</b> 關：${STAGES[stage].name}</div>` +
+      (nextGoal ? `<div class="nextGoal">再多答對 ${nextGoal - p.score} 題就能多拿一顆星！</div>` : "");
+    playStars(stars);
+    if (stars === 3) setTimeout(() => confetti(90), 700);
 
     // 本局成績：答對題數 + 平均每題答對秒數（取到 0.01 秒），同分時比答題速度
     // avg 最小 0.2 秒：和 Firestore 規則的下限一致，避免成績被規則拒絕
@@ -1709,10 +2359,12 @@ async function showFinal(popped) {
       $("newBestTxt").textContent = isNew(prevBest)
         ? "🎉 新紀錄！"
         : (prevBest.best ? `${p.name} 最佳紀錄：${recText(prevBest)}` : "");
+      if (isNew(prevBest) && stars < 3) confetti(70);
     } else {
       // 沒填名字或未啟用雲端 → 只用本機紀錄
       $("newBestTxt").textContent = isNew(localBest)
         ? "🎉 新紀錄！" : (localBest.best ? `最佳紀錄：${recText(localBest)}` : "");
+      if (isNew(localBest) && stars < 3) confetti(70);
     }
   } else {
     const [p0, p1] = players;
@@ -1726,14 +2378,30 @@ async function showFinal(popped) {
     $("overBody").innerHTML =
       loserNote +
       `${esc(p0.name)}：答對 <b>${p0.score}</b> 題 ・ ${esc(p1.name)}：答對 <b>${p1.score}</b> 題<br>` +
-      `本局時間 <b>${fmt(elapsed)}</b>`;
+      `本局時間 <b>${fmt(elapsed)}</b>` +
+      `<div class="extra">🔥 最高連擊　${esc(p0.name)} <b>${p0.maxCombo}</b> ・ ${esc(p1.name)} <b>${p1.maxCombo}</b><br>` +
+      `${STAGES[stage].icon} 到達第 <b>${stage + 1}</b> 關：${STAGES[stage].name}</div>`;
     $("newBestTxt").textContent = "";
+    if (popped.length === 1) confetti(70);   // 有人獲勝就灑彩帶
   }
   $("overScreen").classList.add("active");
+}
+function starsHTML(n) {
+  return `<div class="stars">` + [0, 1, 2].map(k =>
+    `<span class="${k < n ? "on" : "off"}" style="animation-delay:${(0.25 + k * 0.3).toFixed(2)}s">⭐</span>`).join("") + `</div>`;
+}
+// 星星一顆一顆蹦出來時的音效（時間和 starsHTML 的動畫延遲對齊）
+function playStars(n) {
+  for (let k = 0; k < n; k++) beep([784, 988, 1175][k], .28, "triangle", .22, 0.3 + k * 0.3);
 }
 
 function goToMenu() {
   running = false;
+  gameId++;
+  stopCountdown();
+  clearFx();
+  stage = 0;
+  setScenery(0);
   cancelAnimationFrame(rafId);
   music.setTrack("menu");
   $("dangerVignette").style.opacity = 0;

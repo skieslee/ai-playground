@@ -667,10 +667,6 @@
   </div>
 </div>
 
-<!-- Firebase（雲端紀錄用）：compat 版，提供全域 firebase 物件 -->
-<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
-<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
-
 <script>
 "use strict";
 const $ = id => document.getElementById(id);
@@ -691,19 +687,31 @@ const FIREBASE_CONFIG = {
   appId: "1:659145124149:web:6e952fba4cf6c1c950047c",
 };
 
+// 用 Firestore Lite，不用完整版：
+//   完整版把所有讀取都走同一條一直開著的串流連線（WebChannel，給即時監聽用）。
+//   這條連線在背景放久、電腦睡眠後可能「看起來開著、其實收不到資料」，SDK 不會發現，
+//   排行榜就卡在「載入中」，只有斷線重連才會好。
+//   這個遊戲只做一次性的讀取和寫入，用不到即時監聽；Lite 每次請求都是獨立的 HTTPS（fetch），
+//   沒有會卡住的長連線，檔案也比較小。
+const FIREBASE_SDK = "https://www.gstatic.com/firebasejs/10.12.2/";
+let fs = null;          // Firestore Lite 的函式（getDoc、getDocs、runTransaction…）
 let db = null;          // Firestore 實例
 let cloudReady = false; // 設定填好且初始化成功才為 true
-function initCloud() {
+// SDK 是非同步載入的：要用雲端的地方先 await cloudInit
+const cloudInit = (async () => {
   if (!FIREBASE_CONFIG.projectId) return;   // 還沒填設定 → 維持本機模式
   try {
-    firebase.initializeApp(FIREBASE_CONFIG);
-    db = firebase.firestore();
+    const [{ initializeApp }, lite] = await Promise.all([
+      import(FIREBASE_SDK + "firebase-app.js"),
+      import(FIREBASE_SDK + "firebase-firestore-lite.js"),
+    ]);
+    db = lite.getFirestore(initializeApp(FIREBASE_CONFIG));
+    fs = lite;
     cloudReady = true;
   } catch (e) {
     console.warn("雲端初始化失敗，改用本機紀錄：", e);
   }
-}
-initCloud();
+})();
 
 // 文件 id：用「名字__難度」，名字做編碼避免特殊字元（Firestore id 不能含 "/"）
 function scoreDocId(name, d) {
@@ -721,9 +729,8 @@ const betterThan = (a, b) => a.best > b.best || (a.best === b.best && avgRank(a)
 const byRank = (a, b) => (b.best || 0) - (a.best || 0) || avgRank(toRec(a)) - avgRank(toRec(b));
 const avgText = avg => `${avg.toFixed(2)} 秒/題`;
 const recText = r => `${r.best} 題` + (r.avg != null ? `（平均 ${avgText(r.avg)}）` : "");
-// 網路卡住（看起來有連線、其實不通）時，Firestore 的請求可能一直不回應，
-// 不成功也不失敗，畫面就會停在「載入中」。超過這個時間就當作失敗。
-const CLOUD_TIMEOUT_MS = 8000;
+// 雲端請求太久沒回應就當作失敗，不要讓畫面一直停在「載入中」
+const CLOUD_TIMEOUT_MS = 6000;
 function withTimeout(promise, ms = CLOUD_TIMEOUT_MS) {
   let timer;
   const timeout = new Promise((_, reject) => {
@@ -731,48 +738,58 @@ function withTimeout(promise, ms = CLOUD_TIMEOUT_MS) {
   });
   return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
 }
-// 重新建立 Firestore 連線：卡住的連線不會自己恢復，按「重試」時先斷線再重連
-async function resetCloudNetwork() {
-  try { await db.disableNetwork(); await db.enableNetwork(); }
-  catch (e) { console.warn("重新連線失敗：", e); }
+// 雲端讀取：失敗或逾時就自動再試一次（Lite 每次都是全新的請求，重試不會卡在同一條連線）
+async function cloudRead(label, fn) {
+  for (let attempt = 1; ; attempt++) {
+    try { return await withTimeout(fn()); }
+    catch (e) {
+      console.warn(`${label}失敗（第 ${attempt} 次）：`, e);
+      if (attempt >= 2) throw e;
+    }
+  }
 }
+const scoreRef = (name, d) => fs.doc(db, "scores", scoreDocId(name, d));
 // 讀某玩家在某難度的最佳成績 {best, avg}；沒有紀錄回傳 {0, null}；失敗或未設定回傳 null
 async function cloudGetBest(name, d) {
+  await cloudInit;
   if (!cloudReady || !name) return null;
   try {
-    const snap = await withTimeout(db.collection("scores").doc(scoreDocId(name, d)).get());
-    return toRec(snap.exists ? snap.data() : null);
-  } catch (e) { console.warn("讀取雲端紀錄失敗：", e); return null; }
+    const snap = await cloudRead("讀取雲端紀錄", () => fs.getDoc(scoreRef(name, d)));
+    return toRec(snap.exists() ? snap.data() : null);
+  } catch (e) { return null; }
 }
 // 上傳成績：用交易確保只有「比舊紀錄好」才寫入（也符合安全規則）
 async function cloudSubmit(name, d, rec) {
+  await cloudInit;
   if (!cloudReady || !name || rec.best <= 0) return;
   try {
-    const ref = db.collection("scores").doc(scoreDocId(name, d));
+    const ref = scoreRef(name, d);
     // 逾時只是不讓結算畫面一直停在「上傳成績中…」；交易本身會在背景繼續，網路恢復後仍會寫入
-    await withTimeout(db.runTransaction(async tx => {
+    await withTimeout(fs.runTransaction(db, async tx => {
       const snap = await tx.get(ref);
-      if (betterThan(rec, toRec(snap.exists ? snap.data() : null))) {
+      if (betterThan(rec, toRec(snap.exists() ? snap.data() : null))) {
         tx.set(ref, {
           name: name, diff: d, best: rec.best, avg: rec.avg,
-          updatedAt: firebase.firestore.FieldValue.serverTimestamp(),
+          updatedAt: fs.serverTimestamp(),
         });
       }
-    }));
+    }), 15000);
   } catch (e) { console.warn("上傳成績失敗：", e); }
 }
 // 取某難度排行榜前 n 名；讀取失敗或逾時回傳 null（和「沒人上榜」的 [] 分開）
 // 注意：只用 where 篩 diff（單欄位查詢，免建索引），排序在前端做。
-// 若改成 .orderBy("best") 由伺服器排序，Firestore 會要求另外建立複合索引。
+// 若改成 orderBy("best") 由伺服器排序，Firestore 會要求另外建立複合索引。
 async function cloudLeaderboard(d, n = 5) {
+  await cloudInit;
   if (!cloudReady) return [];
   try {
-    const q = await withTimeout(db.collection("scores").where("diff", "==", d).get());
+    const q = await cloudRead("讀取排行榜", () =>
+      fs.getDocs(fs.query(fs.collection(db, "scores"), fs.where("diff", "==", d))));
     return q.docs
       .map(doc => doc.data())
       .sort(byRank)   // 同分比答題速度
       .slice(0, n);
-  } catch (e) { console.warn("讀取排行榜失敗：", e); return null; }
+  } catch (e) { return null; }
 }
 
 /* ====== 遊戲平衡設定（想調難度改這裡） ====== */
@@ -2229,6 +2246,8 @@ async function showBest() {
   const cached = readLocalBest(key);
   $("bestLine").textContent = cached.best ? `🏆 此難度最佳紀錄：${recText(cached)}` : "";
 
+  await cloudInit;                              // 剛開網頁時 SDK 可能還在載入
+  if (myReq !== bestReqId) return;
   // 雲端：顯示「這位玩家」在此難度的最佳
   if (cloudReady && name) {
     const best = await cloudGetBest(name, key);
@@ -2688,6 +2707,7 @@ async function renderBoardScreen(d) {
   renderVariantTabs(d);
   const key = boardKey(d, variantOf(d, boardOps, boardFMode), pen);
 
+  await cloudInit;   // 剛開網頁時 SDK 可能還在載入
   if (!cloudReady) {
     $("boardList").innerHTML =
       `<div class="boardMsg">排行榜需要連上雲端才能顯示<br>（目前是本機模式）</div>`;
@@ -2697,14 +2717,10 @@ async function renderBoardScreen(d) {
   const rows = await cloudLeaderboard(key, 10);
   if (boardKey(boardDiff, variantOf(boardDiff, boardOps, boardFMode), boardPen) !== key) return;  // 載入期間又切到別的分頁 → 放棄這次結果
 
-  if (rows == null) {   // 讀取失敗或逾時：不要顯示成「沒人上榜」，給重試按鈕
+  if (rows == null) {   // 自動重試後仍失敗：不要顯示成「沒人上榜」，給重試按鈕
     $("boardList").innerHTML = `<div class="boardMsg">排行榜載入失敗，請檢查網路<br>
       <button id="boardRetryBtn" class="secondaryBtn">🔄 重試</button></div>`;
-    $("boardRetryBtn").addEventListener("click", async () => {
-      $("boardList").innerHTML = `<div class="boardMsg">重新連線中…</div>`;
-      await resetCloudNetwork();
-      renderBoardScreen(boardDiff);
-    });
+    $("boardRetryBtn").addEventListener("click", () => renderBoardScreen(boardDiff));
     return;
   }
 

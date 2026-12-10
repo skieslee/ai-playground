@@ -313,6 +313,7 @@
   .rankRow .tm { color: #888; font-size: .8rem; min-width: 6.5em; text-align: right; flex: none; }
   .board .t { color: #999; font-size: .8rem; }
   .boardMsg { color: #888; text-align: center; padding: 30px 10px; line-height: 1.6; }
+  .boardMsg .secondaryBtn { margin-top: 12px; }
   #boardBackBtn {
     font-family: inherit; font-size: 1.05rem; font-weight: bold;
     color: #fff; background: linear-gradient(180deg,#90a4ae,#78909c);
@@ -720,11 +721,26 @@ const betterThan = (a, b) => a.best > b.best || (a.best === b.best && avgRank(a)
 const byRank = (a, b) => (b.best || 0) - (a.best || 0) || avgRank(toRec(a)) - avgRank(toRec(b));
 const avgText = avg => `${avg.toFixed(2)} 秒/題`;
 const recText = r => `${r.best} 題` + (r.avg != null ? `（平均 ${avgText(r.avg)}）` : "");
+// 網路卡住（看起來有連線、其實不通）時，Firestore 的請求可能一直不回應，
+// 不成功也不失敗，畫面就會停在「載入中」。超過這個時間就當作失敗。
+const CLOUD_TIMEOUT_MS = 8000;
+function withTimeout(promise, ms = CLOUD_TIMEOUT_MS) {
+  let timer;
+  const timeout = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`雲端超過 ${ms / 1000} 秒沒有回應`)), ms);
+  });
+  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+}
+// 重新建立 Firestore 連線：卡住的連線不會自己恢復，按「重試」時先斷線再重連
+async function resetCloudNetwork() {
+  try { await db.disableNetwork(); await db.enableNetwork(); }
+  catch (e) { console.warn("重新連線失敗：", e); }
+}
 // 讀某玩家在某難度的最佳成績 {best, avg}；沒有紀錄回傳 {0, null}；失敗或未設定回傳 null
 async function cloudGetBest(name, d) {
   if (!cloudReady || !name) return null;
   try {
-    const snap = await db.collection("scores").doc(scoreDocId(name, d)).get();
+    const snap = await withTimeout(db.collection("scores").doc(scoreDocId(name, d)).get());
     return toRec(snap.exists ? snap.data() : null);
   } catch (e) { console.warn("讀取雲端紀錄失敗：", e); return null; }
 }
@@ -733,7 +749,8 @@ async function cloudSubmit(name, d, rec) {
   if (!cloudReady || !name || rec.best <= 0) return;
   try {
     const ref = db.collection("scores").doc(scoreDocId(name, d));
-    await db.runTransaction(async tx => {
+    // 逾時只是不讓結算畫面一直停在「上傳成績中…」；交易本身會在背景繼續，網路恢復後仍會寫入
+    await withTimeout(db.runTransaction(async tx => {
       const snap = await tx.get(ref);
       if (betterThan(rec, toRec(snap.exists ? snap.data() : null))) {
         tx.set(ref, {
@@ -741,21 +758,21 @@ async function cloudSubmit(name, d, rec) {
           updatedAt: firebase.firestore.FieldValue.serverTimestamp(),
         });
       }
-    });
+    }));
   } catch (e) { console.warn("上傳成績失敗：", e); }
 }
-// 取某難度排行榜前 n 名
+// 取某難度排行榜前 n 名；讀取失敗或逾時回傳 null（和「沒人上榜」的 [] 分開）
 // 注意：只用 where 篩 diff（單欄位查詢，免建索引），排序在前端做。
 // 若改成 .orderBy("best") 由伺服器排序，Firestore 會要求另外建立複合索引。
 async function cloudLeaderboard(d, n = 5) {
   if (!cloudReady) return [];
   try {
-    const q = await db.collection("scores").where("diff", "==", d).get();
+    const q = await withTimeout(db.collection("scores").where("diff", "==", d).get());
     return q.docs
       .map(doc => doc.data())
       .sort(byRank)   // 同分比答題速度
       .slice(0, n);
-  } catch (e) { console.warn("讀取排行榜失敗：", e); return []; }
+  } catch (e) { console.warn("讀取排行榜失敗：", e); return null; }
 }
 
 /* ====== 遊戲平衡設定（想調難度改這裡） ====== */
@@ -2229,6 +2246,7 @@ async function renderLeaderboard(key, myReq) {
   if (!cloudReady) { $("boardLine").innerHTML = ""; return; }
   const rows = await cloudLeaderboard(key, 5);
   if (myReq !== bestReqId) return;
+  if (rows == null) { $("boardLine").innerHTML = "🏅 排行榜暫時載入不到，請檢查網路"; return; }
   $("boardLine").innerHTML = rows.length
     ? `🏅 排行榜（${penLabel(key)}）<br>` + rows.map((r, i) =>
         `${i + 1}. ${esc(r.name)} — <b>${r.best}</b> 題` +
@@ -2678,6 +2696,17 @@ async function renderBoardScreen(d) {
   $("boardList").innerHTML = `<div class="boardMsg">載入中…</div>`;
   const rows = await cloudLeaderboard(key, 10);
   if (boardKey(boardDiff, variantOf(boardDiff, boardOps, boardFMode), boardPen) !== key) return;  // 載入期間又切到別的分頁 → 放棄這次結果
+
+  if (rows == null) {   // 讀取失敗或逾時：不要顯示成「沒人上榜」，給重試按鈕
+    $("boardList").innerHTML = `<div class="boardMsg">排行榜載入失敗，請檢查網路<br>
+      <button id="boardRetryBtn" class="secondaryBtn">🔄 重試</button></div>`;
+    $("boardRetryBtn").addEventListener("click", async () => {
+      $("boardList").innerHTML = `<div class="boardMsg">重新連線中…</div>`;
+      await resetCloudNetwork();
+      renderBoardScreen(boardDiff);
+    });
+    return;
+  }
 
   if (!rows.length) {
     $("boardList").innerHTML =

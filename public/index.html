@@ -685,6 +685,7 @@ const FIREBASE_CONFIG = {
   storageBucket: "math-game-b5295.firebasestorage.app",
   messagingSenderId: "659145124149",
   appId: "1:659145124149:web:6e952fba4cf6c1c950047c",
+  measurementId: "G-ZHDKVEX8KS",   // Google Analytics（使用統計）；清空就不統計
 };
 
 // 用 Firestore Lite，不用完整版：
@@ -694,6 +695,7 @@ const FIREBASE_CONFIG = {
 //   這個遊戲只做一次性的讀取和寫入，用不到即時監聽；Lite 每次請求都是獨立的 HTTPS（fetch），
 //   沒有會卡住的長連線，檔案也比較小。
 const FIREBASE_SDK = "https://www.gstatic.com/firebasejs/10.12.2/";
+let fbApp = null;       // Firebase App（Firestore 和使用統計共用）
 let fs = null;          // Firestore Lite 的函式（getDoc、getDocs、runTransaction…）
 let db = null;          // Firestore 實例
 let cloudReady = false; // 設定填好且初始化成功才為 true
@@ -705,13 +707,54 @@ const cloudInit = (async () => {
       import(FIREBASE_SDK + "firebase-app.js"),
       import(FIREBASE_SDK + "firebase-firestore-lite.js"),
     ]);
-    db = lite.getFirestore(initializeApp(FIREBASE_CONFIG));
+    fbApp = initializeApp(FIREBASE_CONFIG);
+    db = lite.getFirestore(fbApp);
     fs = lite;
     cloudReady = true;
   } catch (e) {
     console.warn("雲端初始化失敗，改用本機紀錄：", e);
   }
 })();
+
+/* ============================================================
+ * 📊 使用統計（Google Analytics，透過 Firebase）
+ * ------------------------------------------------------------
+ * 自動記錄：page_view、first_visit、session_start、user_engagement（人數、停留時間、裝置、地區）
+ * 自己記的事件（都不帶玩家名字）：
+ *   game_start / game_end / game_quit（中途按 ✕）/ leaderboard_open
+ * 數據在 https://analytics.google.com 看。
+ * 只有正式網站（<projectId>.web.app / .firebaseapp.com）會送出；
+ * 本機測試（localhost、區網 IP、直接開檔案）只印在 console，不會灌假數字。
+ * 網址加 ?ga=debug 會強制送出並開 debug_mode，可以到 GA 的 DebugView 即時看到。
+ * 統計載入失敗（例如被廣告阻擋）不影響遊戲。
+ * ============================================================ */
+const GA_DEBUG = new URLSearchParams(location.search).get("ga") === "debug";
+const GA_LIVE = GA_DEBUG || [".web.app", ".firebaseapp.com"]
+  .some(s => location.hostname === FIREBASE_CONFIG.projectId + s);
+let gaLog = null;   // (事件名稱, 參數) => void；統計沒啟用時維持 null
+const analyticsInit = (async () => {
+  if (!GA_LIVE || !FIREBASE_CONFIG.measurementId) return;
+  await cloudInit;
+  if (!fbApp) return;
+  try {
+    const an = await import(FIREBASE_SDK + "firebase-analytics.js");
+    if (!(await an.isSupported())) return;
+    // 給小朋友玩的遊戲：不用廣告相關的 cookie 和個人化，只做流量統計
+    an.setConsent({ ad_storage: "denied", ad_user_data: "denied", ad_personalization: "denied", analytics_storage: "granted" });
+    const analytics = an.initializeAnalytics(fbApp, { config: {
+      allow_google_signals: false,
+      allow_ad_personalization_signals: false,
+    } });
+    // debug_mode 要加在每個事件上（放在 config 裡 Firebase 送出的事件不會帶）
+    gaLog = (name, params) => an.logEvent(analytics, name, GA_DEBUG ? { ...params, debug_mode: true } : params);
+  } catch (e) {
+    console.warn("使用統計初始化失敗（不影響遊戲）：", e);
+  }
+})();
+function track(name, params = {}) {
+  if (!GA_LIVE) { console.debug("[統計]", name, params); return; }
+  analyticsInit.then(() => { try { gaLog && gaLog(name, params); } catch (e) { /* 統計失敗不影響遊戲 */ } });
+}
 
 // 文件 id：用「名字__難度」，名字做編碼避免特殊字元（Firestore id 不能含 "/"）
 function scoreDocId(name, d) {
@@ -2414,6 +2457,10 @@ $("name1").addEventListener("input", () => {
 });
 showBest();   // 名字填好後再查一次個人最佳
 
+// 📊 這一局的設定（統計事件共用的參數）、這一局是否還沒結束（中途按 ✕ 要記 game_quit）
+let gameInfo = null, gameLive = false;
+const topScore = () => Math.max(...players.map(p => p.score));
+
 function startGame() {
   mode = document.querySelector('#modeRow input:checked').value;
   curDiffKey = selDiffKey();
@@ -2432,6 +2479,16 @@ function startGame() {
   }
   curBoardKey = boardKey(curDiffKey, variantOf(curDiffKey, ops, friendsMode), penaltyOn);
   curPaceKey = paceKeyOf(curDiffKey, variantOf(curDiffKey, ops, friendsMode));
+  gameInfo = {
+    play_mode: mode,                                   // single / duo
+    play_style: practice ? "practice" : "challenge",
+    game_type: diff.special || "arith",                // arith / friends / fractions
+    difficulty: curDiffKey,                            // easy / medium / hard / friends / fractions_easy / fractions_hard
+    variant: variantOf(curDiffKey, ops, friendsMode) || "none",   // 運算組合（add-sub…）或湊十題型（add/sub/mixed）
+    penalty: penaltyOn ? "on" : "off",
+  };
+  gameLive = true;
+  track("game_start", gameInfo);
   $("warnMsg").textContent = "";
   const typed = [$("name1").value.trim(), $("name2").value.trim()];
   const names = [typed[0] || "玩家 1", typed[1] || "玩家 2"];
@@ -2541,6 +2598,19 @@ function gameOver(popped) {
   const t = performance.now();
   players.forEach((p, i) => { p.shown = p.level; drawBalloon(i, t); });
   popped.forEach(i => explode(i));
+  if (gameLive) {
+    gameLive = false;
+    // 雙人時記答對比較多的那位
+    const top = players.reduce((a, p) => p.score > a.score ? p : a);
+    track("game_end", {
+      ...gameInfo,
+      score: top.score,
+      avg_sec: top.score ? Math.round(top.ansTime / top.score * 100) / 100 : 0,
+      duration_sec: Math.round(elapsed),
+      stage: stage + 1,
+      stars: STAR_GOALS.filter(g => top.score >= g).length,
+    });
+  }
   // 🌱 練習模式：記住這局的速度，下一局拿來當預設值（暖身沒做完就不記，資料太少）
   if (practice) players.forEach((p, i) => {
     if (p.score >= DDA_WARMUP) writePace(p.named ? p.name : "", curPaceKey,
@@ -2636,6 +2706,10 @@ function playStars(n) {
 }
 
 function goToMenu() {
+  if (gameLive) {   // 遊戲中（含倒數）按 ✕ 回選單
+    gameLive = false;
+    track("game_quit", { ...gameInfo, score: topScore(), duration_sec: Math.round(elapsed) });
+  }
   running = false;
   gameId++;
   stopCountdown();
@@ -2782,6 +2856,7 @@ function openBoard() {
   $("startScreen").classList.remove("active");
   $("boardScreen").classList.add("active");
   renderBoardScreen(d);
+  track("leaderboard_open");
 }
 function closeBoard() {
   $("boardScreen").classList.remove("active");

@@ -47,6 +47,7 @@
 - **答錯懲罰開關**：😈 有懲罰（答錯水會變多）或 😇 無懲罰（答錯不加水），兩種模式的排行榜分開。
 - **記住上次的設定**：遊戲模式、玩法、玩家名字、題型、選擇的運算、難度（含湊十題型、分數難度）、答錯懲罰，一改就會存起來，重新整理或重開網頁後自動還原。
 - **雲端排行榜**：成績存在 Firebase Firestore，不同裝置都看得到。開始畫面顯示目前選擇的前 5 名，「🏆 看完整排行榜」可看前 10 名並切換各分組。使用 Firestore Lite（每次讀寫都是獨立的 HTTPS 請求，不用會卡住的長連線）；雲端超過 6 秒沒回應會自動重試一次，仍失敗才顯示「載入失敗」，完整排行榜可按「🔄 重試」。
+- **使用統計**：用 Google Analytics 記錄有多少人玩、玩哪種題型、玩幾題（不送玩家名字），見下方「使用統計」。
 - **答題速度**：每題從出現到答對都會計時，結束畫面顯示平均每題秒數，排行榜同分時比速度。
 - **不會連續出同一題**：每次出題會避開上一題（每位玩家各自獨立判斷）。
 - **選單／遊戲不同配樂**：主選單播輕柔無鼓的慢曲，進入遊戲換成輕快帶鼓的曲子，結束回選單再換回慢曲。
@@ -322,7 +323,7 @@ k 越小水漲越快。k 依「答對題數」收緊，所以每局一定會結�
 
 ## 雲端設定（Firebase）
 
-- Firebase 專案設定在 `public/index.html` 的 `FIREBASE_CONFIG`（搜尋「雲端紀錄設定」）。這段設定本來就會公開在網頁上，安全性由 Firestore 安全規則把關。把 `projectId` 清空就會變成純本機模式。
+- Firebase 專案設定在 `public/index.html` 的 `FIREBASE_CONFIG`（搜尋「雲端紀錄設定」）。這段設定本來就會公開在網頁上，安全性由 Firestore 安全規則把關。把 `projectId` 清空就會變成純本機模式（也不會統計）。
 - 成績存在 collection `scores`，每筆文件：
 
   | 欄位 | 內容 |
@@ -336,6 +337,34 @@ k 越小水漲越快。k 依「答對題數」收緊，所以每局一定會結�
 
 - `firestore.rules` 的限制：任何人都可以讀；只能寫入上述欄位；名字 1～8 個字（和名字欄位的長度上限一致）、`best` 最多 2000 題、`avg` 介於 0.2～3600 秒，擋掉最誇張的假成績；只能把紀錄改成**更好**的成績（題數更多，或同題數但 `avg` 更小）；不能換到別的榜；不能刪除。
 - 目前沒有登入機制，任何人都能用任何名字上傳成績。給小朋友在家或班上玩通常沒問題；需要防止冒名的話，要另外加上 Firebase 帳號登入。
+
+## 使用統計（Google Analytics）
+
+- Firebase 專案已連結 Google Analytics（GA4）。`FIREBASE_CONFIG` 的 `measurementId`（`G-ZHDKVEX8KS`）清空就不統計。程式在 `public/index.html` 搜尋「使用統計」。
+- **只有正式網站**（`math-game-b5295.web.app`、`math-game-b5295.firebaseapp.com`）會送出。本機測試（localhost、區網 IP、直接開檔案）只在 console 印 `[統計] 事件名稱 {參數}`，不會灌假數字。
+- 網址加 `?ga=debug`（例如 `http://localhost:8765/?ga=debug`）會強制送出，每個事件都帶 `debug_mode`，可以在 GA 的「管理 → DebugView」即時看到。
+- 隱私：**不送玩家名字**；不用廣告 cookie（`ad_storage` 等設為 denied）、關掉 Google 信號和廣告個人化。
+- 統計載入失敗或被廣告阻擋時不會送出，遊戲照常（所以實際人數會比報表多一點）。
+
+### 記錄的事件
+
+| 事件 | 什麼時候 | 參數 |
+|---|---|---|
+| `page_view`、`first_visit`、`session_start`、`user_engagement` | 自動：打開網頁、停留 | — |
+| `game_start` | 按「開始」 | `play_mode`（`single`/`duo`）、`play_style`（`challenge`/`practice`）、`game_type`（`arith`/`friends`/`fractions`）、`difficulty`（`easy`/`medium`/`hard`/`friends`/`fractions_easy`/`fractions_hard`）、`variant`（運算組合如 `add-sub`、湊十題型 `add`/`sub`/`mixed`，分數是 `none`）、`penalty`（`on`/`off`） |
+| `game_end` | 水球破掉 | `game_start` 的參數，加上 `score`（答對題數）、`avg_sec`（平均每題秒數）、`duration_sec`（撐了幾秒）、`stage`（到第幾關）、`stars`（幾顆星）。雙人時記答對比較多的那位 |
+| `game_quit` | 遊戲中（含倒數）按 ✕ 回選單 | `game_start` 的參數，加上 `score`、`duration_sec` |
+| `leaderboard_open` | 打開「🏆 看完整排行榜」 | — |
+
+### 怎麼看
+
+到 <https://analytics.google.com>，選這個網站的資源：
+
+- **報表 → 即時**：最近 30 分鐘有幾個人在玩、觸發了哪些事件。
+- **報表 → 參與 → 事件**：每個事件幾次。點進 `game_start` 可以看趨勢。
+- **報表 → 使用者 → 客層、技術**：國家/城市、手機或電腦、瀏覽器。
+- 想依題型、難度等分組：到 **管理 → 自訂定義** 把參數登記成「自訂維度」（範圍選「事件」，參數名稱填 `game_type`、`difficulty`、`play_mode`、`play_style`、`variant`、`penalty`）；數字參數（`score`、`avg_sec`、`duration_sec`）登記成「自訂指標」。**登記之後收到的資料**才會出現在報表和「探索」裡，之前的不會補。
+- 一般報表的數字通常要 24～48 小時才完整；即時報表和 DebugView 馬上就有。
 
 ## 遊戲規則細節
 

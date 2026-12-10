@@ -2285,23 +2285,45 @@ function onTypeChange() {
     : t === "fractions" ? "🔍 看圖形塗色的比例，從四個選項選出正確的分數"
     : "";
 }
-// 答錯懲罰開關：還原上次設定、變更時記住並刷新紀錄/排行榜
-if (localStorage.getItem("wb_penalty") === "0") {
-  document.querySelector('#penaltyRow input[value="off"]').checked = true;
+/* ====== 記住開始畫面的設定（重新整理／重開網頁後還原） ======
+   遊戲模式、玩法、題型、運算、難度（含湊十題型、分數難度）、答錯懲罰：
+   一有變更就存進 localStorage 的 wb_settings，載入時還原 */
+const SETTINGS_KEY = "wb_settings";
+const SETTING_ROWS = ["modeRow", "playRow", "gameTypeRow", "opsRow", "diffRow", "friendsRow", "fracRow", "penaltyRow"];
+function saveSettings() {
+  const s = {};
+  for (const id of SETTING_ROWS) {
+    const vals = [...document.querySelectorAll(`#${id} input:checked`)].map(i => i.value);
+    s[id] = id === "opsRow" ? vals : vals[0];        // 運算可複選，其他都是單選
+  }
+  try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(s)); } catch (e) {}
 }
-$("penaltyRow").addEventListener("change", () => {
-  localStorage.setItem("wb_penalty", selPenalty() ? "1" : "0");
-  showBest();
-});
-// 玩法開關（🏆 挑戰／🌱 練習）：還原上次設定、變更時記住
-if (localStorage.getItem("wb_practice") === "1") {
-  document.querySelector('#playRow input[value="practice"]').checked = true;
+function restoreSettings() {
+  let s = null;
+  try { s = JSON.parse(localStorage.getItem(SETTINGS_KEY) || "null"); } catch (e) {}
+  if (!s || typeof s !== "object") {                 // 舊版只記了懲罰和玩法
+    s = {};
+    if (localStorage.getItem("wb_penalty") === "0") s.penaltyRow = "off";
+    if (localStorage.getItem("wb_practice") === "1") s.playRow = "practice";
+  }
+  for (const id of SETTING_ROWS) {
+    const inputs = [...document.querySelectorAll(`#${id} input`)];
+    const v = s[id];
+    if (Array.isArray(v)) {
+      const ok = v.filter(x => inputs.some(i => i.value === x));
+      if (ok.length) inputs.forEach(i => { i.checked = ok.includes(i.value); });   // 一個都沒選就保留預設
+    } else {
+      const hit = inputs.find(i => i.value === v);   // 不認得的值（例如改版後拿掉的選項）就保留預設
+      if (hit) hit.checked = true;
+    }
+  }
 }
-$("playRow").addEventListener("change", () => {
-  localStorage.setItem("wb_practice", selPractice() ? "1" : "0");
-  showBest();
-});
+restoreSettings();
+SETTING_ROWS.forEach(id => $(id).addEventListener("change", saveSettings));
 
+// 答錯懲罰、玩法：變更時刷新紀錄/排行榜
+$("penaltyRow").addEventListener("change", showBest);
+$("playRow").addEventListener("change", showBest);
 $("gameTypeRow").addEventListener("change", onTypeChange);
 $("diffRow").addEventListener("change", showBest);
 $("fracRow").addEventListener("change", showBest);
@@ -2310,14 +2332,22 @@ $("friendsRow").addEventListener("change", showBest);
 onTypeChange();
 
 // 雙人模式才顯示第二個名字欄
-$("modeRow").addEventListener("change", () => {
+function onModeChange() {
   const duo = document.querySelector('#modeRow input:checked').value === "duo";
   $("name2Field").classList.toggle("hidden", !duo);
-});
+}
+$("modeRow").addEventListener("change", onModeChange);
+onModeChange();
 
-// 記住上次輸入的名字
+// 記住上次輸入的名字（打字或從選單挑名字就存，不用等按「開始遊戲」）
 $("name1").value = localStorage.getItem("wb_name1") || "";
 $("name2").value = localStorage.getItem("wb_name2") || "";
+function saveNames() {
+  localStorage.setItem("wb_name1", $("name1").value.trim());
+  localStorage.setItem("wb_name2", $("name2").value.trim());
+}
+$("name1").addEventListener("input", saveNames);
+$("name2").addEventListener("input", saveNames);
 
 /* ====== 最近用過的名字（快速選取，最多 5 個） ====== */
 function getRecentNames() {
@@ -2355,6 +2385,7 @@ function setupNameField(inputId, menuId) {
     if (!li) return;
     input.value = li.dataset.name;
     menu.classList.remove("open");
+    saveNames();
     if (inputId === "name1") showBest();   // 個人最佳跟著玩家 1 更新
   });
   return openMenu;

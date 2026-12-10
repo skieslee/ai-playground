@@ -280,17 +280,19 @@
     width: min(460px, 92vw); max-height: 90vh;
   }
   #boardCard h2 { color: #1577c2; font-size: 1.7rem; }
-  #boardTabs, #boardPenaltyTabs, #boardVariantTabs { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; }
-  #boardPenaltyTabs { margin-bottom: -6px; }
-  #boardVariantTabs { margin-top: -6px; }
-  #boardTabs button, #boardPenaltyTabs button, #boardVariantTabs button {
+  /* 手機直向：左右留白縮小，讓「四則運算／湊十／分數」三顆題型按鈕排得下一行 */
+  @media (max-width: 420px) { #boardCard { padding: 22px 16px; } }
+  #boardFilters { display: flex; flex-direction: column; align-items: center; gap: 8px; }
+  #boardPenaltyTabs, #boardTypeTabs, #boardTabs, #boardVariantTabs { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; }
+  #boardPenaltyTabs button, #boardTypeTabs button, #boardTabs button, #boardVariantTabs button {
     font-family: inherit; font-size: .95rem; font-weight: bold;
     color: #555; background: #eef2f5; border: 2px solid transparent;
     border-radius: 999px; padding: 6px 14px; cursor: pointer; transition: all .12s;
   }
-  #boardVariantTabs button { font-size: .88rem; padding: 4px 12px; }
-  #boardTabs button.active { color: #fff; background: #1e90d6; }
+  #boardTabs button, #boardVariantTabs button { font-size: .88rem; padding: 4px 12px; }
   #boardPenaltyTabs button.active { color: #fff; background: #fb8c00; }
+  #boardTypeTabs button.active { color: #fff; background: #1e90d6; }
+  #boardTabs button.active { color: #fff; background: #7e57c2; }
   #boardVariantTabs button.active { color: #fff; background: #43a047; }
   #boardList {
     width: 100%; overflow-y: auto; display: flex; flex-direction: column; gap: 6px;
@@ -653,9 +655,12 @@
 <div id="boardScreen" class="screen">
   <div id="boardCard">
     <h2>🏆 排行榜</h2>
-    <div id="boardPenaltyTabs"></div>
-    <div id="boardTabs"></div>
-    <div id="boardVariantTabs"></div>
+    <div id="boardFilters">
+      <div id="boardPenaltyTabs"></div>
+      <div id="boardTypeTabs"></div>
+      <div id="boardTabs"></div>
+      <div id="boardVariantTabs"></div>
+    </div>
     <div id="boardList"></div>
     <button id="boardBackBtn">← 回主選單</button>
   </div>
@@ -2579,14 +2584,28 @@ function goToMenu() {
 }
 
 /* ====== 完整排行榜畫面 ====== */
-const DIFF_LABELS = {
-  easy: "🐣 簡單", medium: "🐥 中等", hard: "🦅 困難", friends: "🤝 湊十",
-  fractions_easy: "🔍 分數‧不約分", fractions_hard: "🔍 分數‧約分",
+// 分頁由上到下：有/無懲罰 → 題型 → 難度（四則運算、分數才有）→ 分組（運算組合／湊十題型）
+const BOARD_TYPES = { arith: "🧮 四則運算", friends: "🤝 湊十", fractions: "🔍 分數" };
+const BOARD_DIFFS = {
+  arith:     { easy: "🐣 簡單", medium: "🐥 中等", hard: "🦅 困難" },
+  fractions: { fractions_easy: "🐣 簡單‧不約分", fractions_hard: "🦉 困難‧要約分" },
 };
+const typeOfDiff = d => d === "friends" ? "friends" : DIFF[d].special === "fractions" ? "fractions" : "arith";
 let boardDiff = "easy";
 let boardPen = true;   // 排行榜畫面目前顯示「有懲罰」還是「無懲罰」的榜
 let boardOps = ["add", "sub"];   // 四則運算榜：目前看的運算組合（可複選）
 let boardFMode = "mixed";        // 湊十榜：目前看的題型
+// 每個題型上次看的難度：切回該題型時回到原本的難度
+const boardLastDiff = { arith: "easy", friends: "friends", fractions: "fractions_easy" };
+
+// 難度列：四則運算 = 簡單/中等/困難；分數 = 不約分/約分；湊十 = 不顯示
+function renderDiffTabs(d) {
+  const labels = BOARD_DIFFS[typeOfDiff(d)];
+  const box = $("boardTabs");
+  box.innerHTML = labels ? Object.entries(labels).map(([k, label]) =>
+    `<button data-diff="${k}" class="${k === d ? "active" : ""}">${label}</button>`).join("") : "";
+  box.classList.toggle("hidden", !labels);
+}
 
 // 分組列：四則運算 = 運算按鈕（可複選）；湊十 = 題型按鈕（單選）；分數 = 不顯示
 function renderVariantTabs(d) {
@@ -2600,6 +2619,7 @@ function renderVariantTabs(d) {
     box.innerHTML = OPS_ORDER.map(o =>
       `<button data-op="${o}" class="${boardOps.includes(o) ? "active" : ""}">${OPS_SYM[o]}</button>`).join("");
   }
+  box.classList.toggle("hidden", !box.innerHTML);
 }
 $("boardVariantTabs").addEventListener("click", e => {
   const btn = e.target.closest("button");
@@ -2623,9 +2643,15 @@ $("boardPenaltyTabs").addEventListener("click", e => {
   if (btn) { boardPen = btn.dataset.pen === "on"; renderBoardScreen(boardDiff); }
 });
 
-// 建立難度分頁（只建一次）
-$("boardTabs").innerHTML = Object.entries(DIFF_LABELS)
-  .map(([k, label]) => `<button data-diff="${k}">${label}</button>`).join("");
+// 建立題型分頁（只建一次）：切題型時回到該題型上次看的難度
+$("boardTypeTabs").innerHTML = Object.entries(BOARD_TYPES)
+  .map(([k, label]) => `<button data-type="${k}">${label}</button>`).join("");
+$("boardTypeTabs").addEventListener("click", e => {
+  const btn = e.target.closest("button");
+  if (btn) renderBoardScreen(boardLastDiff[btn.dataset.type]);
+});
+
+// 難度分頁的按鈕依題型而變（renderDiffTabs），點擊事件掛在外層一次就好
 $("boardTabs").addEventListener("click", e => {
   const btn = e.target.closest("button");
   if (btn) renderBoardScreen(btn.dataset.diff);
@@ -2633,11 +2659,14 @@ $("boardTabs").addEventListener("click", e => {
 
 async function renderBoardScreen(d) {
   boardDiff = d;
+  const type = typeOfDiff(d);
+  boardLastDiff[type] = d;
   const pen = boardPen;
-  $("boardTabs").querySelectorAll("button").forEach(b =>
-    b.classList.toggle("active", b.dataset.diff === d));   // 標示作用中分頁
   $("boardPenaltyTabs").querySelectorAll("button").forEach(b =>
     b.classList.toggle("active", (b.dataset.pen === "on") === pen));
+  $("boardTypeTabs").querySelectorAll("button").forEach(b =>
+    b.classList.toggle("active", b.dataset.type === type));   // 標示作用中分頁
+  renderDiffTabs(d);
   renderVariantTabs(d);
   const key = boardKey(d, variantOf(d, boardOps, boardFMode), pen);
 
@@ -2671,6 +2700,9 @@ function openBoard() {
   const o = selOps();
   if (o.length) boardOps = o;                                        // 與開始畫面的運算選擇同步
   boardFMode = selFriendsMode();
+  // 其他題型的難度也帶入開始畫面的選擇，切過去時看到的就是開始畫面選的那一組
+  boardLastDiff.arith = document.querySelector('#diffRow input:checked').value;
+  boardLastDiff.fractions = "fractions_" + document.querySelector('#fracRow input:checked').value;
   $("startScreen").classList.remove("active");
   $("boardScreen").classList.add("active");
   renderBoardScreen(d);

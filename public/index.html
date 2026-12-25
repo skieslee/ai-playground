@@ -886,6 +886,7 @@ const DIFF = {
   fractions_easy: { special: "fractions", simplify: false, fill0: 1.6, fillRamp: 0.030, drain: 22, fast: 4 },
   fractions_hard: { special: "fractions", simplify: true,  fill0: 1.8, fillRamp: 0.035, drain: 22, fast: 5 },
 };
+const ZERO_REDRAW   = 0.9; // 四則運算的加減題抽到含 0 的題目（如 5＋0、0－0）時，重抽的機率（0 = 不重抽，1 = 完全不出 0）
 const WRONG_PENALTY = 6;   // 答錯時水增加多少 (%)
 const START_LEVEL   = 25;  // 開局水量 (%)
 const DANGER_START  = 70;  // 水位超過此值 (%) 進入緊張狀態：背景變紅、音樂變快、小朋友發抖冒汗
@@ -1427,11 +1428,13 @@ function makeQuestion(d) {
   } else {
     const op = ops[Math.floor(Math.random() * ops.length)];
     let a, b;
+    // b 的上限由 a 決定，直接抽會讓 0 偏多（簡單約 3 成），所以含 0 的題目大多重抽
+    const redrawZero = () => (a === 0 || b === 0) && Math.random() < ZERO_REDRAW;
     if (op === "add") {
-      a = rnd(d.range); b = rnd(d.range - a);
+      do { a = rnd(d.range); b = rnd(d.range - a); } while (redrawZero());
       answer = a + b; pre = `${a} ＋ ${b} ＝`;
     } else if (op === "sub") {
-      a = rnd(d.range); b = rnd(a);
+      do { a = rnd(d.range); b = rnd(a); } while (redrawZero());
       answer = a - b; pre = `${a} － ${b} ＝`;
     } else if (op === "mul") {
       a = 1 + rnd(d.mulMax - 1); b = 1 + rnd(d.mulMax - 1);
